@@ -49,7 +49,6 @@
             background-color: #f8fafc;
             color: #0f172a;
         }
-        /* Custom subtle scrollbars */
         ::-webkit-scrollbar {
             width: 8px;
             height: 8px;
@@ -65,7 +64,6 @@
         ::-webkit-scrollbar-thumb:hover {
             background: #94a3b8;
         }
-        /* Print styles so users can print/save clean table output */
         @media print {
             body * {
                 visibility: hidden;
@@ -539,25 +537,37 @@
          * Application State
          * Each field stores:
          * - id: stable identifier for the column
-         * - label: the displayed Table Column Heading (maintained as default unless user explicitly edits it)
-         * - pdfLabel: the exact text label matched on the PDF page
+         * - label: displayed Table Column Heading (maintained as default unless user explicitly edits it)
+         * - pdfLabel: exact text label matched on the PDF page
          */
         const state = {
             fileName: '',
-            pdfBytes: null, // Raw ArrayBuffer of the source PDF for lossless page extraction via pdf-lib
-            pages: [], // Array of { pageNumber, text, lines, structuredLines }
+            pdfBytes: null,
+            pages: [],
             fields: loadPersistedConfiguredColumns(),
-            extractedRows: [], // Array of { pageNumber, parsedTimestamp, data: { [field.id]: value } }
+            extractedRows: [],
             searchQuery: '',
             driveAccessToken: '',
-            splitDocuments: [] // Grouped individual PDFs ready for Drive upload or local download
+            splitDocuments: []
         };
 
         /**
          * DOM Element References
          */
         const els = {
-// ... existing code ... -->
+            dropZone: document.getElementById('drop-zone'),
+            fileInput: document.getElementById('pdf-file-input'),
+            dropZoneTitle: document.getElementById('drop-zone-title'),
+            dropZoneSubtitle: document.getElementById('drop-zone-subtitle'),
+            pdfPageBadge: document.getElementById('pdf-page-badge'),
+            matchedPagesBadge: document.getElementById('matched-pages-badge'),
+            pageParityFilter: document.getElementById('page-parity-filter'),
+            pageRangeInput: document.getElementById('page-range-input'),
+            requiredKeywordInput: document.getElementById('required-keyword-input'),
+            sortOrderSelect: document.getElementById('sort-order-select'),
+            extractionModeSelect: document.getElementById('extraction-mode-select'),
+            aiKeyPanel: document.getElementById('ai-key-panel'),
+            geminiApiKey: document.getElementById('gemini-api-key'),
             addFieldForm: document.getElementById('add-field-form'),
             newFieldLabel: document.getElementById('new-field-label'),
             newFieldType: document.getElementById('new-field-type'),
@@ -565,18 +575,863 @@
             btnRestoreDefaultColumns: document.getElementById('btn-restore-default-columns'),
             fieldsList: document.getElementById('fields-list'),
             fieldCount: document.getElementById('field-count'),
-// ... existing code ... -->
-            // Update only the display heading (`field.label`) while keeping `field.pdfLabel` and `field.id` intact
-            field.label = nextLabel;
+            btnExtract: document.getElementById('btn-extract'),
+            btnLoadSample: document.getElementById('btn-load-sample'),
+            btnResetAll: document.getElementById('btn-reset-all'),
+            resultsTableHead: document.getElementById('results-table-head'),
+            resultsTableBody: document.getElementById('results-table-body'),
+            rowCountBadge: document.getElementById('row-count-badge'),
+            resultsSubtitle: document.getElementById('results-subtitle'),
+            tableSearchInput: document.getElementById('table-search-input'),
+            btnCopyTable: document.getElementById('btn-copy-table'),
+            btnCopyMarkdown: document.getElementById('btn-copy-markdown'),
+            btnExportJson: document.getElementById('btn-export-json'),
+            chkExcelIncludePage: document.getElementById('chk-excel-include-page'),
+            btnExportExcel: document.getElementById('btn-export-excel'),
+            btnPrintTable: document.getElementById('btn-print-table'),
+            inspectorModal: document.getElementById('inspector-modal'),
+            inspectorPageBadge: document.getElementById('inspector-page-badge'),
+            inspectorRawText: document.getElementById('inspector-raw-text'),
+            btnCloseInspector: document.getElementById('btn-close-inspector'),
+            btnCloseInspectorFooter: document.getElementById('btn-close-inspector-footer'),
+            toastContainer: document.getElementById('toast-container'),
+            btnOpenDriveModal: document.getElementById('btn-open-drive-modal'),
+            driveSplitModal: document.getElementById('drive-split-modal'),
+            btnCloseDriveModal: document.getElementById('btn-close-drive-modal'),
+            btnCloseDriveFooter: document.getElementById('btn-close-drive-footer'),
+            driveFolderId: document.getElementById('drive-folder-id'),
+            driveFolderLink: document.getElementById('drive-folder-link'),
+            driveClientId: document.getElementById('drive-client-id'),
+            btnDriveConnect: document.getElementById('btn-drive-connect'),
+            driveAuthStatus: document.getElementById('drive-auth-status'),
+            driveAccessToken: document.getElementById('drive-access-token'),
+            mapInsuredField: document.getElementById('map-insured-field'),
+            mapPolicyField: document.getElementById('map-policy-field'),
+            mapRenewalField: document.getElementById('map-renewal-field'),
+            mapRiskField: document.getElementById('map-risk-field'),
+            driveDocCount: document.getElementById('drive-doc-count'),
+            drivePreviewTbody: document.getElementById('drive-preview-tbody'),
+            btnDownloadSplitLocal: document.getElementById('btn-download-split-local'),
+            btnUploadAllDrive: document.getElementById('btn-upload-all-drive')
+        };
+
+        /**
+         * Toast Notification Helper
+         */
+        function showToast(message, type = 'info') {
+            const toast = document.createElement('div');
+            const colors = {
+                info: 'bg-slate-900 text-white border-slate-700',
+                success: 'bg-emerald-600 text-white border-emerald-500',
+                warning: 'bg-amber-600 text-white border-amber-500',
+                error: 'bg-rose-600 text-white border-rose-500'
+            };
+            const icons = {
+                info: 'fa-circle-info',
+                success: 'fa-circle-check',
+                warning: 'fa-triangle-exclamation',
+                error: 'fa-circle-exclamation'
+            };
+            toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-medium transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+            toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span class="flex-1">${escapeHtml(message)}</span>`;
+            els.toastContainer.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3600);
+        }
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function escapeRegExp(str) {
+            return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }
+
+        /**
+         * Rename a column heading explicitly when the user decides to edit it.
+         * Keeps `field.pdfLabel` and `field.id` intact so extraction and row data remain unaffected.
+         */
+        function renameColumnHeading(fieldId, newHeading, shouldReRenderTable = true) {
+            const field = state.fields.find(f => f.id === fieldId);
+            if (!field) return false;
+            const trimmed = (newHeading || '').trim();
+            if (!trimmed || trimmed === field.label) return false;
+
+            const duplicate = state.fields.some(f => f.id !== fieldId && f.label.toLowerCase() === trimmed.toLowerCase());
+            if (duplicate) {
+                showToast(`Column heading "${trimmed}" already exists.`, 'warning');
+                return false;
+            }
+
+            field.label = trimmed;
             persistConfiguredColumns();
             renderFieldsList();
             if (shouldReRenderTable && state.extractedRows.length > 0) {
                 renderResultsTable();
             }
-            showToast(`Updated column heading to "${nextLabel}".`, 'success');
+            showToast(`Updated column heading to "${trimmed}".`, 'success');
             return true;
         }
-// ... existing code ... -->
+
+        /**
+         * Render Configured Column Headers List
+         */
+        function renderFieldsList() {
+            els.fieldCount.textContent = state.fields.length;
+            if (state.fields.length === 0) {
+                els.fieldsList.innerHTML = `<div class="text-xs text-slate-400 text-center py-4 border border-dashed border-slate-200 rounded-xl">No column headers configured. Add an exact PDF label above.</div>`;
+                return;
+            }
+
+            els.fieldsList.innerHTML = state.fields.map((field, idx) => {
+                const typeBadge = field.type === 'date'
+                    ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">Date Key</span>`
+                    : field.type === 'currency'
+                        ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Currency</span>`
+                        : `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">Text</span>`;
+
+                const pdfMatchHint = field.pdfLabel && field.pdfLabel !== field.label
+                    ? `<span class="text-[10px] text-slate-400 truncate" title="Matches '${escapeHtml(field.pdfLabel)}' on PDF">PDF: ${escapeHtml(field.pdfLabel)}</span>`
+                    : '';
+
+                return `
+                    <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/80 hover:bg-slate-50 border border-slate-200 transition">
+                        <div class="flex items-center gap-2 min-w-0 flex-1">
+                            <div class="flex flex-col">
+                                <button type="button" data-action="move-up" data-index="${idx}" ${idx === 0 ? 'disabled' : ''} class="text-slate-400 hover:text-slate-700 disabled:opacity-30 text-[10px] leading-none cursor-pointer" title="Move left/up">
+                                    <i class="fa-solid fa-chevron-up"></i>
+                                </button>
+                                <button type="button" data-action="move-down" data-index="${idx}" ${idx === state.fields.length - 1 ? 'disabled' : ''} class="text-slate-400 hover:text-slate-700 disabled:opacity-30 text-[10px] leading-none mt-0.5 cursor-pointer" title="Move right/down">
+                                    <i class="fa-solid fa-chevron-down"></i>
+                                </button>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-1.5">
+                                    <input type="text" data-action="edit-heading" data-id="${field.id}" value="${escapeHtml(field.label)}" title="Click to edit table column heading" class="text-xs font-semibold text-slate-900 bg-transparent hover:bg-white focus:bg-white px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-indigo-500 focus:outline-none w-36 sm:w-44 truncate">
+                                    ${typeBadge}
+                                </div>
+                                ${pdfMatchHint}
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-1.5">
+                            <select data-action="change-position" data-id="${field.id}" class="text-[11px] px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500" title="Extraction position relative to PDF label">
+                                <option value="below" ${field.position === 'below' ? 'selected' : ''}>↓ Line Below Label</option>
+                                <option value="same_line" ${field.position === 'same_line' ? 'selected' : ''}>→ Same Line</option>
+                                <option value="auto" ${field.position === 'auto' ? 'selected' : ''}>Auto (Same / Below)</option>
+                                <option value="regex" ${field.position === 'regex' ? 'selected' : ''}>Custom Regex</option>
+                            </select>
+
+                            ${field.position === 'regex' ? `
+                                <input type="text" data-action="edit-regex" data-id="${field.id}" value="${escapeHtml(field.customRegex || '')}" placeholder="Regex (group 1)" class="w-28 text-[11px] font-mono px-2 py-1 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            ` : ''}
+
+                            <button type="button" data-action="remove" data-id="${field.id}" class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition cursor-pointer" title="Remove column">
+                                <i class="fa-solid fa-trash-can text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        /**
+         * Parse PDF ArrayBuffer with PDF.js preserving spatial line & segment coordinates
+         */
+        async function parsePdfArrayBuffer(arrayBuffer, fileName) {
+            if (typeof pdfjsLib === 'undefined') {
+                showToast('PDF.js library is still loading. Please try again in a moment.', 'warning');
+                return;
+            }
+
+            try {
+                state.fileName = fileName;
+                // Keep a clean copy of the original PDF bytes for lossless splitting via pdf-lib
+                state.pdfBytes = arrayBuffer.slice(0);
+
+                const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+                const pdf = await loadingTask.promise;
+                const numPages = pdf.numPages;
+                const parsedPages = [];
+
+                for (let p = 1; p <= numPages; p++) {
+                    const page = await pdf.getPage(p);
+                    const textContent = await page.getTextContent();
+
+                    // Group text items by Y coordinate (within 3.5pt tolerance) to reconstruct exact lines
+                    const rawItems = textContent.items
+                        .filter(item => item.str && item.str.trim().length > 0)
+                        .map(item => ({
+                            str: item.str,
+                            x: item.transform[4],
+                            y: item.transform[5],
+                            width: item.width || 0
+                        }));
+
+                    // Sort top-to-bottom (descending Y in PDF coordinates), then left-to-right (ascending X)
+                    rawItems.sort((a, b) => {
+                        if (Math.abs(b.y - a.y) > 3.5) {
+                            return b.y - a.y;
+                        }
+                        return a.x - b.x;
+                    });
+
+                    const lineGroups = [];
+                    for (const item of rawItems) {
+                        const existingLine = lineGroups.find(lg => Math.abs(lg.y - item.y) <= 3.5);
+                        if (existingLine) {
+                            existingLine.items.push(item);
+                        } else {
+                            lineGroups.push({ y: item.y, items: [item] });
+                        }
+                    }
+
+                    const structuredLines = lineGroups.map(lg => {
+                        lg.items.sort((a, b) => a.x - b.x);
+                        // Build horizontal segments separated by large X gaps (multi-column layout support)
+                        const segments = [];
+                        let currentSeg = null;
+                        for (const it of lg.items) {
+                            if (!currentSeg) {
+                                currentSeg = { text: it.str, minX: it.x, maxX: it.x + it.width };
+                            } else {
+                                const gap = it.x - currentSeg.maxX;
+                                if (gap > 24) {
+                                    currentSeg.text = currentSeg.text.trim();
+                                    segments.push(currentSeg);
+                                    currentSeg = { text: it.str, minX: it.x, maxX: it.x + it.width };
+                                } else {
+                                    currentSeg.text += (gap > 2 ? ' ' : '') + it.str;
+                                    currentSeg.maxX = Math.max(currentSeg.maxX, it.x + it.width);
+                                }
+                            }
+                        }
+                        if (currentSeg) {
+                            currentSeg.text = currentSeg.text.trim();
+                            segments.push(currentSeg);
+                        }
+
+                        const fullLineText = segments.map(s => s.text).join('   ');
+                        return {
+                            y: lg.y,
+                            text: fullLineText,
+                            segments
+                        };
+                    });
+
+                    const lines = structuredLines.map(sl => sl.text);
+                    const fullText = lines.join('\n');
+
+                    parsedPages.push({
+                        pageNumber: p,
+                        text: fullText,
+                        lines,
+                        structuredLines
+                    });
+                }
+
+                state.pages = parsedPages;
+                els.dropZoneTitle.textContent = fileName;
+                els.dropZoneSubtitle.textContent = `${numPages} page${numPages === 1 ? '' : 's'} parsed locally — ready to extract`;
+                els.pdfPageBadge.textContent = `${numPages} Page${numPages === 1 ? '' : 's'} Loaded`;
+                els.pdfPageBadge.classList.remove('hidden');
+
+                updateMatchedPagesPreview();
+                showToast(`Loaded "${fileName}" (${numPages} pages).`, 'success');
+            } catch (err) {
+                console.error('PDF parsing error:', err);
+                showToast(`Failed to read PDF: ${err.message || 'Invalid PDF file'}`, 'error');
+            }
+        }
+
+        /**
+         * Parse Page Range String (e.g. "1-5, 8, 10-12")
+         */
+        function parsePageRangeSet(rangeStr, totalPages) {
+            if (!rangeStr || !rangeStr.trim()) return null;
+            const set = new Set();
+            const parts = rangeStr.split(',');
+            for (const part of parts) {
+                const trimmed = part.trim();
+                if (!trimmed) continue;
+                if (trimmed.includes('-')) {
+                    const [startRaw, endRaw] = trimmed.split('-');
+                    const start = Math.max(1, parseInt(startRaw, 10) || 1);
+                    const end = Math.min(totalPages, parseInt(endRaw, 10) || totalPages);
+                    for (let i = start; i <= end; i++) set.add(i);
+                } else {
+                    const num = parseInt(trimmed, 10);
+                    if (!isNaN(num) && num >= 1 && num <= totalPages) set.add(num);
+                }
+            }
+            return set;
+        }
+
+        /**
+         * Return pages matching Parity (Odd/Even), Page Range, and Required Keyword
+         */
+        function getFilteredTargetPages() {
+            if (!state.pages || state.pages.length === 0) return [];
+            const parity = els.pageParityFilter.value;
+            const rangeSet = parsePageRangeSet(els.pageRangeInput.value, state.pages.length);
+            const keyword = els.requiredKeywordInput.value.trim().toLowerCase();
+
+            return state.pages.filter(page => {
+                if (parity === 'odd' && page.pageNumber % 2 === 0) return false;
+                if (parity === 'even' && page.pageNumber % 2 !== 0) return false;
+                if (rangeSet && !rangeSet.has(page.pageNumber)) return false;
+                if (keyword && !page.text.toLowerCase().includes(keyword)) return false;
+                return true;
+            });
+        }
+
+        function updateMatchedPagesPreview() {
+            if (!state.pages || state.pages.length === 0) {
+                els.matchedPagesBadge.classList.add('hidden');
+                return;
+            }
+            const matched = getFilteredTargetPages();
+            els.matchedPagesBadge.textContent = `${matched.length} of ${state.pages.length} pages matched`;
+            els.matchedPagesBadge.classList.remove('hidden');
+        }
+
+        /**
+         * Check if an extracted numeric/currency string equals zero (e.g. "0.00", "$0.00", "KES 0.00", "0")
+         */
+        function isZeroAmountValue(val) {
+            if (!val) return false;
+            const cleaned = String(val).replace(/[^0-9.-]/g, '');
+            if (!cleaned || !/\d/.test(cleaned)) return false;
+            const num = parseFloat(cleaned);
+            return !isNaN(num) && num === 0;
+        }
+
+        /**
+         * Helper to extract the text on line `targetIdx` aligned horizontally with `anchorSeg`
+         */
+        function pickLineValueAt(structuredLines, targetIdx, anchorSeg) {
+            if (targetIdx < 0 || targetIdx >= structuredLines.length) return '';
+            const targetLine = structuredLines[targetIdx];
+            if (!targetLine || !targetLine.segments || targetLine.segments.length === 0) {
+                return (targetLine?.text || '').trim();
+            }
+
+            if (anchorSeg) {
+                // Find segment on the target line whose X position overlaps or aligns closely with the label segment
+                let bestSeg = null;
+                let bestDist = Infinity;
+                for (const seg of targetLine.segments) {
+                    const overlaps = seg.minX <= anchorSeg.maxX + 35 && seg.maxX >= anchorSeg.minX - 35;
+                    const dist = Math.abs(seg.minX - anchorSeg.minX);
+                    if (overlaps && dist < bestDist) {
+                        bestDist = dist;
+                        bestSeg = seg;
+                    }
+                }
+                if (bestSeg) return bestSeg.text.trim();
+            }
+
+            return targetLine.segments[0].text.trim();
+        }
+
+        /**
+         * Rule-Based Spatial Field Extraction from a Single Page
+         */
+        function extractFieldFromPageRule(page, field) {
+            const matchLabel = (field.pdfLabel || field.label || '').trim();
+            if (!matchLabel) return '';
+
+            // 1. Custom Regex Mode
+            if (field.position === 'regex' && field.customRegex) {
+                try {
+                    const re = new RegExp(field.customRegex, 'im');
+                    const m = page.text.match(re);
+                    if (m) return (m[1] || m[0] || '').trim();
+                } catch (e) {
+                    return '';
+                }
+            }
+
+            const escaped = escapeRegExp(matchLabel);
+            const labelRegex = new RegExp(`^\\s*${escaped}\\s*[:\\-]?\\s*(.*)$`, 'i');
+            const inlineRegex = new RegExp(`${escaped}\\s*[:\\-]?\\s*([^\\n]+)`, 'i');
+            const isCurrencyOrLimit = field.type === 'currency' || /sum\s*insured|limit\s*of\s*liability/i.test(matchLabel);
+
+            const sLines = page.structuredLines || [];
+
+            for (let i = 0; i < sLines.length; i++) {
+                const line = sLines[i];
+                for (let sIdx = 0; sIdx < line.segments.length; sIdx++) {
+                    const seg = line.segments[sIdx];
+                    const segMatch = seg.text.match(labelRegex);
+
+                    if (segMatch) {
+                        const trailingSameSeg = (segMatch[1] || '').trim();
+                        const nextSegSameLine = line.segments[sIdx + 1] ? line.segments[sIdx + 1].text.trim() : '';
+
+                        if (field.position === 'below') {
+                            let belowVal = pickLineValueAt(sLines, i + 1, seg);
+                            // If Sum Insured / Limit of Liability is 0.00, pick value in the next line below
+                            if (isCurrencyOrLimit && isZeroAmountValue(belowVal) && i + 2 < sLines.length) {
+                                const nextBelowVal = pickLineValueAt(sLines, i + 2, seg);
+                                if (nextBelowVal) belowVal = nextBelowVal;
+                            }
+                            if (belowVal) return belowVal;
+                        }
+
+                        if (field.position === 'same_line') {
+                            if (trailingSameSeg) return trailingSameSeg;
+                            if (nextSegSameLine) return nextSegSameLine;
+                        }
+
+                        if (field.position === 'auto') {
+                            if (trailingSameSeg) return trailingSameSeg;
+                            if (nextSegSameLine) return nextSegSameLine;
+                            let belowVal = pickLineValueAt(sLines, i + 1, seg);
+                            if (isCurrencyOrLimit && isZeroAmountValue(belowVal) && i + 2 < sLines.length) {
+                                const nextBelowVal = pickLineValueAt(sLines, i + 2, seg);
+                                if (nextBelowVal) belowVal = nextBelowVal;
+                            }
+                            if (belowVal) return belowVal;
+                        }
+                    }
+                }
+            }
+
+            // Fallback full-text inline match
+            const fallbackMatch = page.text.match(inlineRegex);
+            if (fallbackMatch && fallbackMatch[1]) {
+                return fallbackMatch[1].trim();
+            }
+
+            return '';
+        }
+
+        /**
+         * Parse Date Strings into Timestamps for Chronological Sorting
+         */
+        function parseFlexibleDate(dateStr) {
+            if (!dateStr) return null;
+            const cleaned = dateStr.trim();
+
+            // ISO YYYY-MM-DD or YYYY/MM/DD
+            const iso = cleaned.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+            if (iso) {
+                const d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+                if (!isNaN(d.getTime())) return d.getTime();
+            }
+
+            // DD/MM/YYYY or DD-MM-YYYY or MM/DD/YYYY
+            const dmy = cleaned.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+            if (dmy) {
+                let p1 = Number(dmy[1]);
+                let p2 = Number(dmy[2]);
+                let yr = Number(dmy[3]);
+                if (yr < 100) yr += 2000;
+                // Prefer DD/MM/YYYY when p1 > 12 (common in Kenya / Commonwealth insurance schedules)
+                const day = p1 > 12 ? p1 : (p2 > 12 ? p2 : p1);
+                const month = p1 > 12 ? p2 : (p2 > 12 ? p1 : p2);
+                const d = new Date(yr, month - 1, day);
+                if (!isNaN(d.getTime())) return d.getTime();
+            }
+
+            // Named month e.g. "15 Jan 2027" or "January 15, 2027"
+            const parsedNative = Date.parse(cleaned);
+            if (!isNaN(parsedNative)) return parsedNative;
+
+            return null;
+        }
+
+        /**
+         * Optional Gemini AI Extraction for Unstructured Pages
+         */
+        async function extractPageWithGemini(page, fields, apiKey) {
+            const schemaKeys = fields.map(f => f.pdfLabel || f.label);
+            const prompt = `Extract the following exact fields from this PDF page text. Return ONLY a valid JSON object with these exact keys: ${JSON.stringify(schemaKeys)}. If a field is missing, return "".\n\nPDF PAGE TEXT:\n${page.text}`;
+
+            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: prompt }] }],
+                    generationConfig: { responseMimeType: 'application/json' }
+                })
+            });
+
+            if (!res.ok) {
+                throw new Error(`Gemini API HTTP ${res.status}`);
+            }
+
+            const payload = await res.json();
+            const rawJsonText = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+            const parsedObj = JSON.parse(rawJsonText);
+
+            const rowData = {};
+            for (const f of fields) {
+                const k = f.pdfLabel || f.label;
+                rowData[f.id] = parsedObj[k] !== undefined && parsedObj[k] !== null ? String(parsedObj[k]).trim() : '';
+            }
+            return rowData;
+        }
+
+        /**
+         * Run Extraction Across Filtered Pages & Sort Chronologically
+         */
+        async function runExtraction() {
+            if (!state.pages || state.pages.length === 0) {
+                showToast('Please upload a multi-page PDF or load the sample PDF first.', 'warning');
+                return;
+            }
+            if (state.fields.length === 0) {
+                showToast('Please configure at least one PDF label column.', 'warning');
+                return;
+            }
+
+            const targetPages = getFilteredTargetPages();
+            if (targetPages.length === 0) {
+                showToast('No pages matched your Odd/Even, Range, or Keyword filters.', 'warning');
+                return;
+            }
+
+            const mode = els.extractionModeSelect.value;
+            const apiKey = els.geminiApiKey.value.trim();
+            if (mode === 'ai' && !apiKey) {
+                showToast('Enter your Gemini API key or switch to Smart Label-Value Rules.', 'warning');
+                return;
+            }
+
+            els.btnExtract.disabled = true;
+            els.btnExtract.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>Extracting ${targetPages.length} Pages...</span>`;
+
+            try {
+                const dateField = state.fields.find(f => f.type === 'date') || state.fields[0];
+                const rows = [];
+
+                for (const page of targetPages) {
+                    let rowData = {};
+                    if (mode === 'ai') {
+                        rowData = await extractPageWithGemini(page, state.fields, apiKey);
+                    } else {
+                        for (const field of state.fields) {
+                            rowData[field.id] = extractFieldFromPageRule(page, field);
+                        }
+                    }
+
+                    const dateRaw = dateField ? rowData[dateField.id] : '';
+                    const parsedTimestamp = parseFlexibleDate(dateRaw);
+
+                    rows.push({
+                        pageNumber: page.pageNumber,
+                        parsedTimestamp,
+                        data: rowData
+                    });
+                }
+
+                state.extractedRows = rows;
+                sortExtractedRows();
+                renderResultsTable();
+                showToast(`Extracted ${rows.length} chronological record${rows.length === 1 ? '' : 's'}.`, 'success');
+            } catch (err) {
+                console.error('Extraction failed:', err);
+                showToast(`Extraction error: ${err.message}`, 'error');
+            } finally {
+                els.btnExtract.disabled = false;
+                els.btnExtract.innerHTML = `<i class="fa-solid fa-bolt"></i><span>Extract Chronological Table</span>`;
+            }
+        }
+
+        function sortExtractedRows() {
+            const order = els.sortOrderSelect.value;
+            if (order === 'page') {
+                state.extractedRows.sort((a, b) => a.pageNumber - b.pageNumber);
+                return;
+            }
+            state.extractedRows.sort((a, b) => {
+                const tA = a.parsedTimestamp;
+                const tB = b.parsedTimestamp;
+                if (tA === null && tB === null) return a.pageNumber - b.pageNumber;
+                if (tA === null) return 1;
+                if (tB === null) return -1;
+                return order === 'asc' ? tA - tB : tB - tA;
+            });
+        }
+
+        /**
+         * Render Interactive Chronological Table
+         */
+        function renderResultsTable() {
+            const headersHtml = `
+                <th class="py-3 px-4 w-20 whitespace-nowrap">PDF Page</th>
+                ${state.fields.map(field => `
+                    <th class="py-3 px-4 whitespace-nowrap">
+                        <div class="flex items-center gap-1.5">
+                            <input type="text" data-action="table-edit-heading" data-id="${field.id}" value="${escapeHtml(field.label)}" title="Click to edit column heading" class="bg-transparent hover:bg-white focus:bg-white px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-indigo-500 focus:outline-none text-xs font-semibold text-slate-700 uppercase tracking-wider w-36">
+                        </div>
+                    </th>
+                `).join('')}
+            `;
+            els.resultsTableHead.innerHTML = headersHtml;
+
+            const query = state.searchQuery.trim().toLowerCase();
+            const visibleRows = state.extractedRows.filter(row => {
+                if (!query) return true;
+                if (`page ${row.pageNumber}`.includes(query)) return true;
+                return state.fields.some(f => (row.data[f.id] || '').toLowerCase().includes(query));
+            });
+
+            els.rowCountBadge.textContent = `${visibleRows.length} row${visibleRows.length === 1 ? '' : 's'}`;
+
+            if (visibleRows.length === 0) {
+                els.resultsTableBody.innerHTML = `
+                    <tr>
+                        <td colspan="${state.fields.length + 1}" class="py-14 px-4 text-center text-xs text-slate-500">
+                            ${state.extractedRows.length === 0
+                                ? 'No extracted data yet. Upload a PDF (or load the sample PDF) and click <strong>Extract Chronological Table</strong>.'
+                                : 'No rows match your current search filter.'}
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            els.resultsSubtitle.textContent = `Showing ${visibleRows.length} row${visibleRows.length === 1 ? '' : 's'} from "${state.fileName || 'Document'}" (${els.sortOrderSelect.options[els.sortOrderSelect.selectedIndex].text}). Click any cell or header to edit.`;
+
+            els.resultsTableBody.innerHTML = visibleRows.map((row) => {
+                const actualRowIdx = state.extractedRows.indexOf(row);
+                return `
+                    <tr class="hover:bg-indigo-50/30 transition">
+                        <td class="py-2.5 px-4 whitespace-nowrap">
+                            <button type="button" data-action="inspect-page" data-page="${row.pageNumber}" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 text-xs font-semibold transition cursor-pointer" title="Inspect raw PDF text for Page ${row.pageNumber}">
+                                <i class="fa-regular fa-file-lines text-[10px]"></i> Pg ${row.pageNumber}
+                            </button>
+                        </td>
+                        ${state.fields.map(field => {
+                            const val = row.data[field.id] || '';
+                            const isEmpty = !val;
+                            return `
+                                <td class="py-2 px-4">
+                                    <div contenteditable="true" data-action="edit-cell" data-row-idx="${actualRowIdx}" data-field-id="${field.id}" class="min-w-[110px] px-2 py-1 rounded-lg border border-transparent hover:border-slate-300 focus:border-indigo-500 focus:bg-white focus:outline-none text-xs sm:text-sm ${isEmpty ? 'text-slate-400 italic bg-amber-50/40' : 'text-slate-800'}">${escapeHtml(val)}</div>
+                                </td>
+                            `;
+                        }).join('')}
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        /**
+         * Export & Clipboard Helpers
+         */
+        function getExportMatrix(includePageCol = true) {
+            const headers = includePageCol
+                ? ['PDF Page', ...state.fields.map(f => f.label)]
+                : state.fields.map(f => f.label);
+
+            const rows = state.extractedRows.map(row => {
+                const vals = state.fields.map(f => row.data[f.id] || '');
+                return includePageCol ? [`Page ${row.pageNumber}`, ...vals] : vals;
+            });
+
+            return { headers, rows };
+        }
+
+        function exportToExcel() {
+            if (state.extractedRows.length === 0) {
+                showToast('Extract data first before downloading an Excel workbook.', 'warning');
+                return;
+            }
+            if (typeof XLSX === 'undefined') {
+                showToast('Excel export library (SheetJS) is still loading.', 'warning');
+                return;
+            }
+
+            const includePage = els.chkExcelIncludePage.checked;
+            const { headers, rows } = getExportMatrix(includePage);
+            const aoa = [headers, ...rows];
+
+            const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+            worksheet['!cols'] = headers.map((h, colIdx) => {
+                let maxLen = String(h).length;
+                for (const r of rows) {
+                    const cellLen = String(r[colIdx] || '').length;
+                    if (cellLen > maxLen) maxLen = cellLen;
+                }
+                return { wch: Math.min(Math.max(maxLen + 4, 12), 48) };
+            });
+
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, 'Chronological Data');
+            const baseName = (state.fileName || 'Extracted_PDF_Data').replace(/\.pdf$/i, '');
+            XLSX.writeFile(workbook, `${baseName}_Chronological.xlsx`);
+            showToast('Downloaded Excel (.xlsx) workbook.', 'success');
+        }
+
+        function copyTableTsv() {
+            if (state.extractedRows.length === 0) {
+                showToast('No extracted rows to copy.', 'warning');
+                return;
+            }
+            const { headers, rows } = getExportMatrix(true);
+            const tsv = [headers.join('\t'), ...rows.map(r => r.join('\t'))].join('\n');
+            navigator.clipboard.writeText(tsv).then(() => {
+                showToast('Copied table to clipboard (ready to paste into Excel/Sheets/Docs).', 'success');
+            });
+        }
+
+        function copyTableMarkdown() {
+            if (state.extractedRows.length === 0) {
+                showToast('No extracted rows to copy.', 'warning');
+                return;
+            }
+            const { headers, rows } = getExportMatrix(true);
+            const headerLine = `| ${headers.join(' | ')} |`;
+            const sepLine = `| ${headers.map(() => '---').join(' | ')} |`;
+            const bodyLines = rows.map(r => `| ${r.map(c => String(c).replace(/\|/g, '\\|')).join(' | ')} |`);
+            navigator.clipboard.writeText([headerLine, sepLine, ...bodyLines].join('\n')).then(() => {
+                showToast('Copied Markdown table to clipboard.', 'success');
+            });
+        }
+
+        function downloadJson() {
+            if (state.extractedRows.length === 0) {
+                showToast('No extracted rows to export.', 'warning');
+                return;
+            }
+            const records = state.extractedRows.map(row => {
+                const obj = { pdfPage: row.pageNumber };
+                for (const f of state.fields) {
+                    obj[f.label] = row.data[f.id] || '';
+                }
+                return obj;
+            });
+            const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${(state.fileName || 'extracted_data').replace(/\.pdf$/i, '')}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('Downloaded JSON export.', 'success');
+        }
+
+        /**
+         * Generate Sample Multi-Page Insurance Policy PDF for Instant Testing
+         */
+        async function generateAndLoadSamplePdf() {
+            if (!window.jspdf || !window.jspdf.jsPDF) {
+                showToast('Sample PDF generator is still loading.', 'warning');
+                return;
+            }
+
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+
+            const samplePages = [
+                {
+                    date: '14/08/2027',
+                    policy: 'POL-KE-2027-8841',
+                    insured: 'JOHN DOE',
+                    agency: 'APEX RISK BROKERS LTD',
+                    sumInsured: '0.00\nKES 3,450,000.00',
+                    riskId: 'KEA 001A'
+                },
+                {
+                    date: '03/02/2027',
+                    policy: 'POL-KE-2027-1029',
+                    insured: 'SAVANNAH LOGISTICS LTD',
+                    agency: 'HORIZON INSURANCE AGENCY',
+                    sumInsured: 'KES 12,800,000.00',
+                    riskId: 'KDG 492Z'
+                },
+                {
+                    date: '22/11/2027',
+                    policy: 'POL-KE-2027-9310',
+                    insured: 'MARY WANJIKU KAMAU',
+                    agency: 'PRIME SHIELD CONSULTANTS',
+                    sumInsured: 'KES 2,150,000.00',
+                    riskId: 'KCA 718M'
+                },
+                {
+                    date: '14/08/2027',
+                    policy: 'POL-KE-2027-8841',
+                    insured: 'JOHN DOE',
+                    agency: 'APEX RISK BROKERS LTD',
+                    sumInsured: 'KES 3,450,000.00',
+                    riskId: 'KEA 001A'
+                },
+                {
+                    date: '19/05/2027',
+                    policy: 'POL-KE-2027-5520',
+                    insured: 'TAITA HILLS ECO LODGE',
+                    agency: 'COASTAL COVER BROKERS',
+                    sumInsured: 'KES 48,500,000.00',
+                    riskId: 'KDB 904X'
+                }
+            ];
+
+            samplePages.forEach((item, index) => {
+                if (index > 0) doc.addPage();
+
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(15);
+                doc.text('MOTOR & GENERAL INSURANCE POLICY SCHEDULE', 50, 65);
+
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(10);
+                doc.text(`Document Page ${index + 1} of ${samplePages.length}`, 450, 65);
+
+                doc.setDrawColor(180);
+                doc.line(50, 80, 545, 80);
+
+                // Same-line fields
+                doc.setFont('helvetica', 'bold');
+                doc.text('Policy Number:', 50, 115);
+                doc.setFont('helvetica', 'normal');
+                doc.text(item.policy, 145, 115);
+
+                doc.setFont('helvetica', 'bold');
+                doc.text('Effective Date:', 330, 115);
+                doc.setFont('helvetica', 'normal');
+                doc.text(item.date, 420, 115);
+
+                doc.setFont('helvetica', 'bold');
+                doc.text('Risk ID / Reg No:', 50, 140);
+                doc.setFont('helvetica', 'normal');
+                doc.text(item.riskId, 145, 140);
+
+                // Line-below fields (Insured, Agency, Sum Insured)
+                doc.setFont('helvetica', 'bold');
+                doc.text('Insured', 50, 185);
+                doc.setFont('helvetica', 'normal');
+                doc.text(item.insured, 50, 202);
+
+                doc.setFont('helvetica', 'bold');
+                doc.text('Agency', 50, 240);
+                doc.setFont('helvetica', 'normal');
+                doc.text(item.agency, 50, 257);
+
+                doc.setFont('helvetica', 'bold');
+                doc.text('Sum Insured', 50, 295);
+                doc.setFont('helvetica', 'normal');
+                const sumLines = item.sumInsured.split('\n');
+                sumLines.forEach((sl, sIdx) => {
+                    doc.text(sl, 50, 312 + (sIdx * 16));
+                });
+            });
+
             // Maintain current configured columns as default column headers unless the user decides to edit
             if (state.fields.length === 0) {
                 state.fields = loadPersistedConfiguredColumns();
@@ -592,22 +1447,368 @@
             await parsePdfArrayBuffer(arrayBuffer, 'Sample_MultiPage_Policy_Schedules.pdf');
             await runExtraction();
         }
-// ... existing code ... -->
+
+        /**
+         * Split & Save Individual PDFs to Google Drive Logic
+         */
+        function populateSplitColumnSelectors() {
+            const optionsHtml = [
+                `<option value="">-- Auto-detect from page text --</option>`,
+                ...state.fields.map(f => `<option value="${f.id}">${escapeHtml(f.label)}</option>`)
+            ].join('');
+
+            els.mapInsuredField.innerHTML = optionsHtml;
+            els.mapPolicyField.innerHTML = optionsHtml;
+            els.mapRenewalField.innerHTML = optionsHtml;
+            els.mapRiskField.innerHTML = optionsHtml;
+
+            const findFieldId = (regex) => {
+                const match = state.fields.find(f => regex.test(f.label) || regex.test(f.pdfLabel || ''));
+                return match ? match.id : '';
+            };
+
+            els.mapInsuredField.value = findFieldId(/insured/i);
+            els.mapPolicyField.value = findFieldId(/policy/i);
+            els.mapRenewalField.value = findFieldId(/renewal|effective|date/i);
+            els.mapRiskField.value = findFieldId(/risk|reg|registration|vehicle/i);
+        }
+
+        function sanitizeFileName(name) {
+            return name.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
+        }
+
+        function extractYearFromDateText(dateStr, pageText) {
+            const match = String(dateStr || '').match(/\b(20\d{2})\b/);
+            if (match) return match[1];
+            const pageMatch = String(pageText || '').match(/Renewal\s*Date[^\d]*(20\d{2})/i) || String(pageText || '').match(/\b(20\d{2})\b/);
+            return pageMatch ? pageMatch[1] : String(new Date().getFullYear());
+        }
+
+        function extractRiskIdFallback(pageText) {
+            // Match Kenyan vehicle registration patterns (e.g., KEA 001A) or Risk ID labels
+            const labelMatch = pageText.match(/(?:Risk\s*ID|Reg(?:istration)?\s*No\.?)\s*[:\-]?\s*([A-Z0-9 -]{4,18})/i);
+            if (labelMatch) return labelMatch[1].trim();
+            const plateMatch = pageText.match(/\b(K[A-Z]{2}\s?\d{3}[A-Z])\b/i);
+            return plateMatch ? plateMatch[1].toUpperCase() : 'RISK-ID';
+        }
+
+        function buildSplitDocumentsList() {
+            if (state.extractedRows.length === 0) {
+                state.splitDocuments = [];
+                renderDrivePreviewTable();
+                return;
+            }
+
+            const insuredColId = els.mapInsuredField.value;
+            const policyColId = els.mapPolicyField.value;
+            const renewalColId = els.mapRenewalField.value;
+            const riskColId = els.mapRiskField.value;
+
+            const groupsMap = new Map();
+
+            for (const row of state.extractedRows) {
+                const pageObj = state.pages.find(p => p.pageNumber === row.pageNumber);
+                const pageText = pageObj ? pageObj.text : '';
+
+                const insured = (insuredColId ? row.data[insuredColId] : '') || 'UNKNOWN INSURED';
+                const policy = (policyColId ? row.data[policyColId] : '') || `PAGE-${row.pageNumber}`;
+                const renewalRaw = (renewalColId ? row.data[renewalColId] : '') || '';
+                const riskRaw = (riskColId ? row.data[riskColId] : '') || extractRiskIdFallback(pageText);
+
+                const uniqueKey = `${insured.toUpperCase().trim()}__${policy.toUpperCase().trim()}`;
+
+                if (!groupsMap.has(uniqueKey)) {
+                    const year = extractYearFromDateText(renewalRaw, pageText);
+                    const fileName = sanitizeFileName(`${year} Renewal Notice-${riskRaw} ${insured}`) + '.pdf';
+
+                    groupsMap.set(uniqueKey, {
+                        key: uniqueKey,
+                        insured: insured.trim(),
+                        policy: policy.trim(),
+                        pageNumbers: [row.pageNumber],
+                        fileName,
+                        status: 'Ready'
+                    });
+                } else {
+                    const existing = groupsMap.get(uniqueKey);
+                    if (!existing.pageNumbers.includes(row.pageNumber)) {
+                        existing.pageNumbers.push(row.pageNumber);
+                    }
+                }
+            }
+
+            state.splitDocuments = Array.from(groupsMap.values());
+            renderDrivePreviewTable();
+        }
+
+        function renderDrivePreviewTable() {
+            els.driveDocCount.textContent = state.splitDocuments.length;
+            if (state.splitDocuments.length === 0) {
+                els.drivePreviewTbody.innerHTML = `<tr><td colspan="4" class="py-8 px-4 text-center text-slate-500">No extracted rows available to split. Extract rows first.</td></tr>`;
+                return;
+            }
+
+            els.drivePreviewTbody.innerHTML = state.splitDocuments.map((doc, idx) => `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-2 px-3 whitespace-nowrap font-medium text-slate-700">Pg ${doc.pageNumbers.join(', ')}</td>
+                    <td class="py-2 px-3 text-slate-600">
+                        <div class="font-semibold text-slate-800">${escapeHtml(doc.insured)}</div>
+                        <div class="text-[11px] text-slate-500">${escapeHtml(doc.policy)}</div>
+                    </td>
+                    <td class="py-2 px-3">
+                        <input type="text" data-action="edit-split-filename" data-idx="${idx}" value="${escapeHtml(doc.fileName)}" class="w-full px-2 py-1 text-xs font-mono rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500">
+                    </td>
+                    <td class="py-2 px-3 text-right whitespace-nowrap">
+                        <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${doc.status === 'Uploaded' ? 'bg-emerald-50 text-emerald-700' : doc.status.startsWith('Error') ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}">
+                            ${escapeHtml(doc.status)}
+                        </span>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        async function createSplitPdfBytes(pageNumbers) {
+            if (!state.pdfBytes || typeof PDFLib === 'undefined') {
+                throw new Error('Source PDF bytes or pdf-lib not available.');
+            }
+            const srcDoc = await PDFLib.PDFDocument.load(state.pdfBytes);
+            const newDoc = await PDFLib.PDFDocument.create();
+            const indices = pageNumbers.map(p => p - 1).filter(i => i >= 0 && i < srcDoc.getPageCount());
+            const copiedPages = await newDoc.copyPages(srcDoc, indices);
+            copiedPages.forEach(p => newDoc.addPage(p));
+            return await newDoc.save();
+        }
+
+        async function downloadAllSplitPdfsLocally() {
+            if (state.splitDocuments.length === 0) return;
+            try {
+                for (const docItem of state.splitDocuments) {
+                    const pdfBytes = await createSplitPdfBytes(docItem.pageNumbers);
+                    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = docItem.fileName;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                }
+                showToast(`Downloaded ${state.splitDocuments.length} individual PDF(s).`, 'success');
+            } catch (err) {
+                showToast(`Split download failed: ${err.message}`, 'error');
+            }
+        }
+
+        function connectGoogleDriveOAuth() {
+            const clientId = els.driveClientId.value.trim();
+            if (!clientId) {
+                showToast('Paste your Google OAuth Client ID first (or paste an Access Token below).', 'warning');
+                return;
+            }
+            if (!window.google || !google.accounts || !google.accounts.oauth2) {
+                showToast('Google Identity Services script is still loading. Try again in a moment.', 'warning');
+                return;
+            }
+
+            const tokenClient = google.accounts.oauth2.initTokenClient({
+                client_id: clientId,
+                scope: 'https://www.googleapis.com/auth/drive.file',
+                callback: (resp) => {
+                    if (resp && resp.access_token) {
+                        state.driveAccessToken = resp.access_token;
+                        els.driveAccessToken.value = resp.access_token;
+                        els.driveAuthStatus.textContent = 'Connected';
+                        showToast('Connected to Google Drive!', 'success');
+                    } else {
+                        showToast('Google authorization did not return an access token.', 'error');
+                    }
+                }
+            });
+            tokenClient.requestAccessToken({ prompt: 'consent' });
+        }
+
+        async function uploadSinglePdfToDrive(pdfBytes, fileName, folderId, accessToken) {
+            const metadata = {
+                name: fileName,
+                mimeType: 'application/pdf',
+                parents: folderId ? [folderId] : []
+            };
+
+            const boundary = '-------docuchronicle_multipart_' + Date.now();
+            const delimiter = `\r\n--${boundary}\r\n`;
+            const closeDelim = `\r\n--${boundary}--`;
+
+            const metadataPart = `${delimiter}Content-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}`;
+            const mediaHeader = `${delimiter}Content-Type: application/pdf\r\n\r\n`;
+
+            const enc = new TextEncoder();
+            const bodyParts = [
+                enc.encode(metadataPart),
+                enc.encode(mediaHeader),
+                new Uint8Array(pdfBytes),
+                enc.encode(closeDelim)
+            ];
+
+            const totalLength = bodyParts.reduce((sum, part) => sum + part.byteLength, 0);
+            const multipartBody = new Uint8Array(totalLength);
+            let offset = 0;
+            for (const part of bodyParts) {
+                multipartBody.set(part, offset);
+                offset += part.byteLength;
+            }
+
+            const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'Content-Type': `multipart/related; boundary=${boundary}`
+                },
+                body: multipartBody
+            });
+
+            if (!res.ok) {
+                const errText = await res.text();
+                throw new Error(`HTTP ${res.status}: ${errText.slice(0, 120)}`);
+            }
+            return await res.json();
+        }
+
+        async function uploadAllSplitDocumentsToDrive() {
+            const token = els.driveAccessToken.value.trim() || state.driveAccessToken;
+            const folderId = els.driveFolderId.value.trim();
+
+            if (!token) {
+                showToast('Click "Connect Drive" with your OAuth Client ID or paste a Bearer Access Token first.', 'warning');
+                return;
+            }
+            if (state.splitDocuments.length === 0) {
+                showToast('No split documents ready to upload.', 'warning');
+                return;
+            }
+
+            els.btnUploadAllDrive.disabled = true;
+            els.btnUploadAllDrive.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>Uploading to Drive...</span>`;
+
+            let successCount = 0;
+            for (const docItem of state.splitDocuments) {
+                try {
+                    docItem.status = 'Uploading...';
+                    renderDrivePreviewTable();
+                    const pdfBytes = await createSplitPdfBytes(docItem.pageNumbers);
+                    await uploadSinglePdfToDrive(pdfBytes, docItem.fileName, folderId, token);
+                    docItem.status = 'Uploaded';
+                    successCount++;
+                } catch (err) {
+                    console.error('Drive upload failed:', err);
+                    docItem.status = `Error: ${err.message}`;
+                }
+                renderDrivePreviewTable();
+            }
+
+            els.btnUploadAllDrive.disabled = false;
+            els.btnUploadAllDrive.innerHTML = `<i class="fa-brands fa-google-drive"></i><span>Upload All to Google Drive Folder</span>`;
+
+            if (successCount > 0) {
+                showToast(`Uploaded ${successCount} of ${state.splitDocuments.length} PDF(s) to Google Drive.`, 'success');
+            }
+        }
+
+        /**
+         * Event Listeners Wiring
+         */
+        els.dropZone.addEventListener('click', () => els.fileInput.click());
+
+        els.fileInput.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const buf = await file.arrayBuffer();
+            await parsePdfArrayBuffer(buf, file.name);
+        });
+
+        els.dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            els.dropZone.classList.add('border-indigo-500', 'bg-indigo-50/50');
+        });
+
+        els.dropZone.addEventListener('dragleave', () => {
+            els.dropZone.classList.remove('border-indigo-500', 'bg-indigo-50/50');
+        });
+
+        els.dropZone.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            els.dropZone.classList.remove('border-indigo-500', 'bg-indigo-50/50');
+            const file = e.dataTransfer?.files?.[0];
+            if (!file) return;
+            if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+                showToast('Please drop a valid .pdf file.', 'warning');
+                return;
+            }
+            const buf = await file.arrayBuffer();
+            await parsePdfArrayBuffer(buf, file.name);
+        });
+
+        // Page Filter Listeners
+        [els.pageParityFilter, els.pageRangeInput, els.requiredKeywordInput].forEach(el => {
+            el.addEventListener('input', updateMatchedPagesPreview);
+            el.addEventListener('change', updateMatchedPagesPreview);
+        });
+
+        // Sort Order & Extraction Mode Listeners
+        els.sortOrderSelect.addEventListener('change', () => {
+            if (state.extractedRows.length > 0) {
+                sortExtractedRows();
+                renderResultsTable();
+            }
+        });
+
+        els.extractionModeSelect.addEventListener('change', () => {
+            if (els.extractionModeSelect.value === 'ai') {
+                els.aiKeyPanel.classList.remove('hidden');
+            } else {
+                els.aiKeyPanel.classList.add('hidden');
+            }
+        });
+
+        // Auto-suggest "Line Below Label" when typing Insured, Agency, or Sum Insured
+        els.newFieldLabel.addEventListener('input', () => {
+            const val = els.newFieldLabel.value.trim().toLowerCase();
+            if (/^(insured|agency|sum\s*insured|limit\s*of\s*liability)$/.test(val)) {
+                els.newFieldPosition.value = 'below';
+                if (val.includes('sum') || val.includes('limit')) {
+                    els.newFieldType.value = 'currency';
+                }
+            }
+        });
+
+        // Add New Column Field
+        els.addFieldForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const label = els.newFieldLabel.value.trim();
+            if (!label) {
+                showToast('Enter an exact PDF field label first.', 'warning');
+                return;
+            }
+            const duplicate = state.fields.some(f => f.label.toLowerCase() === label.toLowerCase());
+            if (duplicate) {
+                showToast(`Column "${label}" is already configured.`, 'warning');
+                return;
+            }
+
             state.fields.push({
                 id: 'f_' + Date.now(),
                 label,
                 pdfLabel: label,
-                type,
-                position,
+                type: els.newFieldType.value,
+                position: els.newFieldPosition.value,
                 customRegex: ''
             });
             persistConfiguredColumns();
             els.newFieldLabel.value = '';
             renderFieldsList();
             if (state.extractedRows.length > 0) renderResultsTable();
+            showToast(`Added column "${label}".`, 'success');
         });
 
-        // Restore factory default configured columns explicitly if requested
+        // Restore Factory Default Configured Columns
         if (els.btnRestoreDefaultColumns) {
             els.btnRestoreDefaultColumns.addEventListener('click', () => {
                 state.fields = getDefaultConfiguredColumns();
@@ -622,7 +1823,7 @@
             });
         }
 
-        // Field List Actions (Reorder, Remove, Position Select, Regex Edit)
+        // Field List Actions (Reorder, Remove, Position Select, Regex Edit, Heading Edit)
         els.fieldsList.addEventListener('click', (e) => {
             const btn = e.target.closest('button[data-action]');
             if (!btn) return;
@@ -656,18 +1857,24 @@
                 }
             }
         });
-// ... existing code ... -->
+
         els.fieldsList.addEventListener('change', (e) => {
             const select = e.target.closest('select[data-action="change-position"]');
-            if (!select) return;
-            const field = state.fields.find(f => f.id === select.dataset.id);
-            if (field) {
-                field.position = select.value;
-                persistConfiguredColumns();
-                renderFieldsList();
-                if (state.pages.length > 0) {
-                    runExtraction();
+            if (select) {
+                const field = state.fields.find(f => f.id === select.dataset.id);
+                if (field) {
+                    field.position = select.value;
+                    persistConfiguredColumns();
+                    renderFieldsList();
+                    if (state.pages.length > 0) runExtraction();
                 }
+                return;
+            }
+
+            const headingInput = e.target.closest('input[data-action="edit-heading"]');
+            if (headingInput) {
+                const renamed = renameColumnHeading(headingInput.dataset.id, headingInput.value, true);
+                if (!renamed) renderFieldsList();
             }
         });
 
@@ -680,4 +1887,123 @@
                 persistConfiguredColumns();
             }
         });
-// ... existing code ... -->
+
+        // Table Header Inline Heading Editing
+        els.resultsTableHead.addEventListener('change', (e) => {
+            const input = e.target.closest('input[data-action="table-edit-heading"]');
+            if (!input) return;
+            const renamed = renameColumnHeading(input.dataset.id, input.value, true);
+            if (!renamed) renderResultsTable();
+        });
+
+        // Table Cell Inline Editing & Page Inspector Trigger
+        els.resultsTableBody.addEventListener('click', (e) => {
+            const inspectBtn = e.target.closest('button[data-action="inspect-page"]');
+            if (inspectBtn) {
+                const pageNum = parseInt(inspectBtn.dataset.page, 10);
+                const pageObj = state.pages.find(p => p.pageNumber === pageNum);
+                if (pageObj) {
+                    els.inspectorPageBadge.textContent = `Page ${pageNum}`;
+                    els.inspectorRawText.textContent = pageObj.text || '(No text layer found on this page)';
+                    els.inspectorModal.classList.remove('hidden');
+                    els.inspectorModal.classList.add('flex');
+                }
+            }
+        });
+
+        els.resultsTableBody.addEventListener('blur', (e) => {
+            const cell = e.target.closest('[data-action="edit-cell"]');
+            if (!cell) return;
+            const rowIdx = parseInt(cell.dataset.rowIdx, 10);
+            const fieldId = cell.dataset.fieldId;
+            if (!isNaN(rowIdx) && state.extractedRows[rowIdx]) {
+                state.extractedRows[rowIdx].data[fieldId] = cell.textContent.trim();
+            }
+        }, true);
+
+        // Inspector Modal Close
+        [els.btnCloseInspector, els.btnCloseInspectorFooter].forEach(btn => {
+            btn.addEventListener('click', () => {
+                els.inspectorModal.classList.add('hidden');
+                els.inspectorModal.classList.remove('flex');
+            });
+        });
+
+        // Toolbar Actions
+        els.btnExtract.addEventListener('click', runExtraction);
+        els.btnLoadSample.addEventListener('click', generateAndLoadSamplePdf);
+
+        els.btnResetAll.addEventListener('click', () => {
+            state.fileName = '';
+            state.pdfBytes = null;
+            state.pages = [];
+            state.extractedRows = [];
+            state.searchQuery = '';
+            els.fileInput.value = '';
+            els.dropZoneTitle.textContent = 'Drop your multi-page PDF here';
+            els.dropZoneSubtitle.textContent = 'or click to browse a .pdf file (processed 100% locally in browser)';
+            els.pdfPageBadge.classList.add('hidden');
+            els.matchedPagesBadge.classList.add('hidden');
+            els.tableSearchInput.value = '';
+            renderResultsTable();
+            showToast('Workspace reset (your configured column headers were preserved).', 'info');
+        });
+
+        els.tableSearchInput.addEventListener('input', (e) => {
+            state.searchQuery = e.target.value;
+            renderResultsTable();
+        });
+
+        els.btnCopyTable.addEventListener('click', copyTableTsv);
+        els.btnCopyMarkdown.addEventListener('click', copyTableMarkdown);
+        els.btnExportJson.addEventListener('click', downloadJson);
+        els.btnExportExcel.addEventListener('click', exportToExcel);
+        els.btnPrintTable.addEventListener('click', () => window.print());
+
+        // Split & Save to Google Drive Modal Wiring
+        els.btnOpenDriveModal.addEventListener('click', () => {
+            if (state.extractedRows.length === 0) {
+                showToast('Extract rows from your PDF first before splitting individual documents.', 'warning');
+                return;
+            }
+            populateSplitColumnSelectors();
+            buildSplitDocumentsList();
+            els.driveSplitModal.classList.remove('hidden');
+            els.driveSplitModal.classList.add('flex');
+        });
+
+        [els.btnCloseDriveModal, els.btnCloseDriveFooter].forEach(btn => {
+            btn.addEventListener('click', () => {
+                els.driveSplitModal.classList.add('hidden');
+                els.driveSplitModal.classList.remove('flex');
+            });
+        });
+
+        els.driveFolderId.addEventListener('input', () => {
+            const id = els.driveFolderId.value.trim();
+            els.driveFolderLink.href = `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`;
+        });
+
+        [els.mapInsuredField, els.mapPolicyField, els.mapRenewalField, els.mapRiskField].forEach(sel => {
+            sel.addEventListener('change', buildSplitDocumentsList);
+        });
+
+        els.drivePreviewTbody.addEventListener('input', (e) => {
+            const input = e.target.closest('input[data-action="edit-split-filename"]');
+            if (!input) return;
+            const idx = parseInt(input.dataset.idx, 10);
+            if (!isNaN(idx) && state.splitDocuments[idx]) {
+                state.splitDocuments[idx].fileName = input.value;
+            }
+        });
+
+        els.btnDriveConnect.addEventListener('click', connectGoogleDriveOAuth);
+        els.btnDownloadSplitLocal.addEventListener('click', downloadAllSplitPdfsLocally);
+        els.btnUploadAllDrive.addEventListener('click', uploadAllSplitDocumentsToDrive);
+
+        // Initial Render
+        renderFieldsList();
+        renderResultsTable();
+    </script>
+</body>
+</html>
