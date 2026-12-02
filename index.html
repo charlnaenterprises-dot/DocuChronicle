@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DocuChronicle — Multi-Page PDF Chronological Data Extractor</title>
+    
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- PDF.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    
+    <!-- jsPDF CDN (Used ONLY to generate a realistic multi-page sample PDF in-browser for instant testing) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <!-- SheetJS (xlsx) CDN for genuine Excel (.xlsx) workbook export -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+    <!-- pdf-lib CDN (for lossless extraction & splitting of individual pages from the uploaded PDF) -->
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+
+    <!-- Google Identity Services (for authenticating & uploading directly to Google Drive Folder ID) -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        };
+    </script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+        /* Custom subtle scrollbars */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        /* Print styles so users can print/save clean table output */
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #printable-results-area, #printable-results-area * {
+                visibility: visible;
+            }
+            #printable-results-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                box-shadow: none !important;
+                border: none !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-indigo-100 selection:text-indigo-900">
+
+    <!-- Top Navigation Header -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                    <i class="fa-solid fa-file-lines text-lg"></i>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">DocuChronicle</h1>
+                    <p class="text-xs text-slate-500 hidden sm:block">Multi-Page PDF Chronological Data Extractor</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 sm:gap-3">
+                <button id="btn-load-sample" type="button" class="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition flex items-center gap-2 cursor-pointer">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    <span>Load Sample Multi-Page PDF</span>
+                </button>
+                <button id="btn-reset-all" type="button" class="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition cursor-pointer" title="Reset workspace">
+                    <i class="fa-solid fa-rotate-right"></i>
+                    <span class="hidden md:inline ml-1">Reset</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Toast Notification Banner -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+
+        <!-- Top Configuration Grid: Step 1 (Upload & Page Filter) + Step 2 (Exact PDF Column Headers) -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 no-print">
+
+            <!-- Left Column: PDF Upload & Page Relevance Filter (5 cols) -->
+            <section class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 flex flex-col justify-between space-y-5">
+                <div class="space-y-4">
+                    <div class="flex items-center justify-between">
+                        <span class="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
+                            <i class="fa-solid fa-1"></i> Source PDF Document
+                        </span>
+                        <span id="pdf-page-badge" class="hidden text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                            0 Pages Loaded
+                        </span>
+                    </div>
+
+                    <!-- Drag and Drop Upload Zone -->
+                    <div id="drop-zone" class="border-2 border-dashed border-slate-300 hover:border-indigo-500 bg-slate-50/70 hover:bg-indigo-50/30 rounded-2xl p-6 text-center transition cursor-pointer group">
+                        <input type="file" id="pdf-file-input" accept="application/pdf,.pdf" class="hidden">
+                        <div class="w-12 h-12 rounded-2xl bg-white border border-slate-200 shadow-xs mx-auto flex items-center justify-center text-indigo-600 group-hover:scale-105 transition mb-3">
+                            <i class="fa-solid fa-cloud-arrow-up text-xl"></i>
+                        </div>
+                        <p class="text-sm font-semibold text-slate-800" id="drop-zone-title">Drop your multi-page PDF here</p>
+                        <p class="text-xs text-slate-500 mt-1" id="drop-zone-subtitle">or click to browse a .pdf file (processed 100% locally in browser)</p>
+                    </div>
+
+                    <!-- Page Filtering & Relevance Rules -->
+                    <div class="pt-2 border-t border-slate-100 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <label class="text-xs font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                                <i class="fa-solid fa-filter text-slate-400"></i> Target Pages
+                            </label>
+                            <span id="matched-pages-badge" class="text-[11px] font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md hidden">
+                                0 pages matched
+                            </span>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label for="page-parity-filter" class="block text-xs font-medium text-slate-700 mb-1">Odd / Even Page Filter</label>
+                                <select id="page-parity-filter" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-medium text-slate-800">
+                                    <option value="all">All Pages (Odd &amp; Even)</option>
+                                    <option value="odd">Odd Pages Only (1, 3, 5...)</option>
+                                    <option value="even">Even Pages Only (2, 4, 6...)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="page-range-input" class="block text-xs font-medium text-slate-700 mb-1">Page Range (Optional)</label>
+                                <input type="text" id="page-range-input" placeholder="e.g., 1-10 or 2,4,6" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="required-keyword-input" class="block text-xs font-medium text-slate-700 mb-1">Required Page Keyword (Optional)</label>
+                            <input type="text" id="required-keyword-input" placeholder="e.g., Policy Schedule" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                        </div>
+                        <p class="text-[11px] text-slate-400">Filter by odd/even page numbers, range, or keyword to skip cover/summary pages.</p>
+                    </div>
+                </div>
+
+                <!-- Chronological Ordering & Extraction Engine Selector -->
+                <div class="pt-4 border-t border-slate-100 space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label for="sort-order-select" class="block text-xs font-medium text-slate-700 mb-1">Chronological Order</label>
+                            <select id="sort-order-select" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <option value="asc">Oldest to Newest (Chronological)</option>
+                                <option value="desc">Newest to Oldest (Reverse)</option>
+                                <option value="page">Original PDF Page Order</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="extraction-mode-select" class="block text-xs font-medium text-slate-700 mb-1">Extraction Mode</label>
+                            <select id="extraction-mode-select" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <option value="rule">Smart Label-Value Rules (Instant)</option>
+                                <option value="ai">Gemini AI Smart Extraction</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Optional Gemini API Key Input (shown when AI mode is selected) -->
+                    <div id="ai-key-panel" class="hidden bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2">
+                        <label for="gemini-api-key" class="block text-xs font-semibold text-indigo-900">Gemini API Key (for unstructured PDF layouts)</label>
+                        <input type="password" id="gemini-api-key" placeholder="Paste Gemini API key (AIza...)" class="w-full px-3 py-1.5 text-xs rounded-lg border border-indigo-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        <p class="text-[11px] text-indigo-700">Your key stays in memory only and calls Gemini directly from your browser.</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Right Column: Exact PDF Field Labels -> Table Column Headers (7 cols) -->
+            <section class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 flex flex-col justify-between space-y-5">
+                <div class="space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
+                            <i class="fa-solid fa-2"></i> Exact PDF Labels (Column Headers)
+                        </span>
+                        <span class="text-xs text-slate-500">Labels match PDF text &amp; form your table columns</span>
+                    </div>
+
+                    <!-- Add New Field Form -->
+                    <form id="add-field-form" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 p-3 rounded-2xl border border-slate-200">
+                        <div class="sm:col-span-4">
+                            <label for="new-field-label" class="sr-only">Exact PDF Label</label>
+                            <input type="text" id="new-field-label" placeholder="Exact PDF label (e.g., Insured)" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        </div>
+                        <div class="sm:col-span-3">
+                            <label for="new-field-type" class="sr-only">Field Type</label>
+                            <select id="new-field-type" class="w-full px-2.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <option value="text">Text / ID</option>
+                                <option value="date">Date (Chronology Key)</option>
+                                <option value="currency">Currency / Number</option>
+                            </select>
+                        </div>
+                        <div class="sm:col-span-3">
+                            <label for="new-field-position" class="sr-only">Value Position</label>
+                            <select id="new-field-position" class="w-full px-2.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" title="Where the value is located relative to the label on the PDF">
+                                <option value="below">Line Below Label</option>
+                                <option value="same_line">Same Line (Right)</option>
+                                <option value="auto">Auto (Same / Below)</option>
+                            </select>
+                        </div>
+                        <div class="sm:col-span-2">
+                            <button type="submit" class="w-full h-full px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium transition flex items-center justify-center gap-1.5 cursor-pointer">
+                                <i class="fa-solid fa-plus"></i> Add
+                            </button>
+                        </div>
+                    </form>
+
+                    <!-- Active Fields List -->
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between text-xs text-slate-500 px-1">
+                            <span>Configured Columns (<span id="field-count">0</span>)</span>
+                            <div class="flex items-center gap-2">
+                                <span>Saved as default headings unless edited</span>
+                                <button type="button" id="btn-restore-default-columns" class="text-[11px] font-medium text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer" title="Restore factory default column headers">
+                                    Restore Defaults
+                                </button>
+                            </div>
+                        </div>
+                        <div id="fields-list" class="space-y-2 max-h-64 overflow-y-auto pr-1">
+                            <!-- Field items rendered dynamically -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Primary Action Bar -->
+                <div class="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                    <div class="text-xs text-slate-500 flex items-center gap-2">
+                        <i class="fa-solid fa-circle-info text-indigo-500"></i>
+                        <span>Outputs to an interactive web table &amp; Excel (.xlsx) — no server upload.</span>
+                    </div>
+                    <button id="btn-extract" type="button" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-sm transition flex items-center justify-center gap-2 cursor-pointer">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>Extract Chronological Table</span>
+                    </button>
+                </div>
+            </section>
+        </div>
+
+        <!-- Results Section: Interactive Chronological Web Table -->
+        <section id="printable-results-area" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <!-- Table Toolbar -->
+            <div class="p-4 sm:p-6 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                    <div class="flex items-center gap-2.5">
+                        <h2 class="text-base sm:text-lg font-bold text-slate-900">Extracted Chronological Records</h2>
+                        <span id="row-count-badge" class="text-xs font-semibold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full">0 rows</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5" id="results-subtitle">Upload a PDF and click "Extract Chronological Table" to populate rows ordered by date.</p>
+                </div>
+
+                <!-- Table Action Buttons -->
+                <div class="flex flex-wrap items-center gap-2 no-print">
+                    <div class="relative flex-1 sm:flex-initial">
+                        <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                        <input type="text" id="table-search-input" placeholder="Filter rows..." class="w-full sm:w-44 pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    </div>
+
+                    <button id="btn-copy-table" type="button" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition inline-flex items-center gap-1.5 cursor-pointer" title="Copy formatted table to clipboard">
+                        <i class="fa-regular fa-copy text-indigo-600"></i> Copy Table
+                    </button>
+
+                    <button id="btn-copy-markdown" type="button" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition inline-flex items-center gap-1.5 cursor-pointer" title="Copy as Markdown table">
+                        <i class="fa-brands fa-markdown text-slate-600"></i> Markdown
+                    </button>
+
+                    <button id="btn-export-json" type="button" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition inline-flex items-center gap-1.5 cursor-pointer" title="Download structured JSON">
+                        <i class="fa-solid fa-code text-slate-600"></i> JSON
+                    </button>
+
+                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 cursor-pointer select-none" title="Include the PDF Page number column in the downloaded Excel file">
+                        <input type="checkbox" id="chk-excel-include-page" checked class="rounded text-emerald-600 focus:ring-emerald-500">
+                        <span>Include Page #</span>
+                    </label>
+
+                    <button id="btn-export-excel" type="button" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer" title="Download as Microsoft Excel (.xlsx) spreadsheet">
+                        <i class="fa-solid fa-file-excel"></i> Download Excel (.xlsx)
+                    </button>
+
+                    <button id="btn-open-drive-modal" type="button" class="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer" title="Split individual PDFs by Insured & Policy Number and save to Google Drive">
+                        <i class="fa-brands fa-google-drive"></i> Split &amp; Save to Drive
+                    </button>
+
+                    <button id="btn-print-table" type="button" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition inline-flex items-center gap-1.5 cursor-pointer" title="Print or Save Table View">
+                        <i class="fa-solid fa-print"></i> Print View
+                    </button>
+                </div>
+            </div>
+
+            <!-- Responsive Table Container -->
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse" id="results-table">
+                    <thead>
+                        <tr id="results-table-head" class="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                            <!-- Dynamic Column Headers matching exact PDF labels -->
+                        </tr>
+                    </thead>
+                    <tbody id="results-table-body" class="divide-y divide-slate-200 text-sm text-slate-800">
+                        <!-- Empty State Placeholder -->
+                        <tr>
+                            <td colspan="6" class="py-16 px-4 text-center">
+                                <div class="max-w-md mx-auto space-y-3">
+                                    <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
+                                        <i class="fa-solid fa-table-list text-xl"></i>
+                                    </div>
+                                    <h3 class="text-sm font-semibold text-slate-800">No Extracted Data Yet</h3>
+                                    <p class="text-xs text-slate-500 leading-relaxed">
+                                        Upload a multi-page PDF document (or click <strong>Load Sample Multi-Page PDF</strong> in the top bar) to extract fields into chronological rows.
+                                    </p>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Raw PDF Page Text Inspector Modal -->
+    <div id="inspector-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 no-print">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[85vh]">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold" id="inspector-page-badge">Page 1</span>
+                    <h3 class="text-sm font-bold text-slate-900">Raw Extracted PDF Page Text</h3>
+                </div>
+                <button id="btn-close-inspector" type="button" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="p-5 overflow-y-auto bg-slate-50 flex-1">
+                <p class="text-xs text-slate-500 mb-2">Verify exact field spellings from this page to use as column headers:</p>
+                <pre id="inspector-raw-text" class="text-xs font-mono text-slate-800 bg-white p-4 rounded-xl border border-slate-200 whitespace-pre-wrap leading-relaxed"></pre>
+            </div>
+            <div class="px-5 py-3 border-t border-slate-200 bg-white flex justify-end">
+                <button id="btn-close-inspector-footer" type="button" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition cursor-pointer">Close Inspector</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Split & Save Individual PDFs to Google Drive Modal -->
+    <div id="drive-split-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 no-print">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-4xl w-full overflow-hidden flex flex-col max-h-[90vh]">
+            <!-- Modal Header -->
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
+                        <i class="fa-brands fa-google-drive text-base"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-sm sm:text-base font-bold text-slate-900">Split Individual PDFs &amp; Save to Google Drive</h3>
+                        <p class="text-xs text-slate-500">Groups pages by unique <strong>Insured Name + Policy Number</strong> &amp; saves as <code>[Year] Renewal Notice- [Risk Id] [INSURED].pdf</code></p>
+                    </div>
+                </div>
+                <button id="btn-close-drive-modal" type="button" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 flex items-center justify-center transition cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- Modal Body -->
+            <div class="p-5 overflow-y-auto space-y-5 flex-1">
+                <!-- Destination Folder & Auth Configuration -->
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-3 bg-blue-50/60 border border-blue-200 rounded-2xl p-4">
+                    <div class="md:col-span-5">
+                        <label for="drive-folder-id" class="block text-xs font-semibold text-slate-800 mb-1">Target Google Drive Folder ID</label>
+                        <div class="flex items-center gap-1.5">
+                            <input type="text" id="drive-folder-id" value="1FeiahtytdUSIDrPBPmk_LmL4WvXEA_OD" class="w-full px-3 py-2 text-xs font-mono rounded-xl border border-blue-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <a id="drive-folder-link" href="https://drive.google.com/drive/folders/1FeiahtytdUSIDrPBPmk_LmL4WvXEA_OD" target="_blank" rel="noopener noreferrer" class="px-2.5 py-2 rounded-xl border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-xs shrink-0" title="Open target folder in Google Drive">
+                                <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="md:col-span-4">
+                        <label for="drive-client-id" class="block text-xs font-semibold text-slate-800 mb-1">Google OAuth Client ID (for direct upload)</label>
+                        <input type="text" id="drive-client-id" placeholder="123456-abc.apps.googleusercontent.com" class="w-full px-3 py-2 text-xs rounded-xl border border-blue-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+
+                    <div class="md:col-span-3 flex flex-col justify-end">
+                        <button id="btn-drive-connect" type="button" class="w-full px-3 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-blue-300 text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                            <i class="fa-brands fa-google"></i>
+                            <span id="drive-auth-status">Connect Drive</span>
+                        </button>
+                    </div>
+
+                    <div class="md:col-span-12 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-blue-200/70 text-[11px] text-blue-900">
+                        <span><i class="fa-solid fa-shield-halved mr-1"></i> Optional: Paste an OAuth Access Token directly if you already have one:</span>
+                        <input type="password" id="drive-access-token" placeholder="ya29.a0... (Bearer token with drive.file scope)" class="w-full sm:w-80 px-2.5 py-1 text-[11px] font-mono rounded-lg border border-blue-200 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500">
+                    </div>
+                </div>
+
+                <!-- Field Mapping for Naming Formula -->
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
+                    <div>
+                        <label for="map-insured-field" class="block text-[11px] font-semibold text-slate-600 mb-1">Insured Name Column</label>
+                        <select id="map-insured-field" class="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white"></select>
+                    </div>
+                    <div>
+                        <label for="map-policy-field" class="block text-[11px] font-semibold text-slate-600 mb-1">Policy Number Column</label>
+                        <select id="map-policy-field" class="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white"></select>
+                    </div>
+                    <div>
+                        <label for="map-renewal-field" class="block text-[11px] font-semibold text-slate-600 mb-1">Renewal / Effective Date Column</label>
+                        <select id="map-renewal-field" class="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white"></select>
+                    </div>
+                    <div>
+                        <label for="map-risk-field" class="block text-[11px] font-semibold text-slate-600 mb-1">Risk ID / Reg No. Column</label>
+                        <select id="map-risk-field" class="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white"></select>
+                    </div>
+                </div>
+
+                <!-- Preview of Individual PDFs to Split -->
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between">
+                        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-600">
+                            Unique Documents Ready to Split (<span id="drive-doc-count">0</span>)
+                        </h4>
+                        <span class="text-[11px] text-slate-500">Pages sharing the same Insured + Policy Number are merged into 1 PDF</span>
+                    </div>
+                    <div class="border border-slate-200 rounded-xl overflow-x-auto max-h-64">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold sticky top-0">
+                                <tr>
+                                    <th class="py-2.5 px-3">Pages</th>
+                                    <th class="py-2.5 px-3">Unique Key (Insured + Policy)</th>
+                                    <th class="py-2.5 px-3">Generated File Name (.pdf)</th>
+                                    <th class="py-2.5 px-3 text-right">Status / Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="drive-preview-tbody" class="divide-y divide-slate-200"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Modal Footer -->
+            <div class="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <button id="btn-download-split-local" type="button" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold transition inline-flex items-center gap-2 cursor-pointer">
+                    <i class="fa-solid fa-download text-indigo-600"></i> Download All Split PDFs Locally
+                </button>
+                <div class="flex items-center gap-2">
+                    <button id="btn-close-drive-footer" type="button" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium transition cursor-pointer">Cancel</button>
+                    <button id="btn-upload-all-drive" type="button" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2 cursor-pointer">
+                        <i class="fa-brands fa-google-drive"></i>
+                        <span>Upload All to Google Drive Folder</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * Configure PDF.js worker
+         */
+        if (typeof pdfjsLib !== 'undefined') {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
+        const DEFAULT_COLUMNS_STORAGE_KEY = 'docuchronicle_configured_columns_v1';
+
+        function getDefaultConfiguredColumns() {
+            return [
+                { id: 'f1', label: 'Effective Date', pdfLabel: 'Effective Date', type: 'date', position: 'auto', customRegex: '' },
+                { id: 'f2', label: 'Policy Number', pdfLabel: 'Policy Number', type: 'text', position: 'same_line', customRegex: '' },
+                { id: 'f3', label: 'Insured', pdfLabel: 'Insured', type: 'text', position: 'below', customRegex: '' },
+                { id: 'f4', label: 'Agency', pdfLabel: 'Agency', type: 'text', position: 'below', customRegex: '' },
+                { id: 'f5', label: 'Sum Insured', pdfLabel: 'Sum Insured', type: 'currency', position: 'below', customRegex: '' }
+            ];
+        }
+
+        function loadPersistedConfiguredColumns() {
+            try {
+                const saved = localStorage.getItem(DEFAULT_COLUMNS_STORAGE_KEY);
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        return parsed;
+                    }
+                }
+            } catch (e) {
+                // Ignore storage access errors
+            }
+            return getDefaultConfiguredColumns();
+        }
+
+        function persistConfiguredColumns() {
+            try {
+                localStorage.setItem(DEFAULT_COLUMNS_STORAGE_KEY, JSON.stringify(state.fields));
+            } catch (e) {
+                // Ignore storage quota/access errors
+            }
+        }
+
+        /**
+         * Application State
+         * Each field stores:
+         * - id: stable identifier for the column
+         * - label: the displayed Table Column Heading (maintained as default unless user explicitly edits it)
+         * - pdfLabel: the exact text label matched on the PDF page
+         */
+        const state = {
+            fileName: '',
+            pdfBytes: null, // Raw ArrayBuffer of the source PDF for lossless page extraction via pdf-lib
+            pages: [], // Array of { pageNumber, text, lines, structuredLines }
+            fields: loadPersistedConfiguredColumns(),
+            extractedRows: [], // Array of { pageNumber, parsedTimestamp, data: { [field.id]: value } }
+            searchQuery: '',
+            driveAccessToken: '',
+            splitDocuments: [] // Grouped individual PDFs ready for Drive upload or local download
+        };
+
+        /**
+         * DOM Element References
+         */
+        const els = {
+// ... existing code ... -->
+            addFieldForm: document.getElementById('add-field-form'),
+            newFieldLabel: document.getElementById('new-field-label'),
+            newFieldType: document.getElementById('new-field-type'),
+            newFieldPosition: document.getElementById('new-field-position'),
+            btnRestoreDefaultColumns: document.getElementById('btn-restore-default-columns'),
+            fieldsList: document.getElementById('fields-list'),
+            fieldCount: document.getElementById('field-count'),
+// ... existing code ... -->
+            // Update only the display heading (`field.label`) while keeping `field.pdfLabel` and `field.id` intact
+            field.label = nextLabel;
+            persistConfiguredColumns();
+            renderFieldsList();
+            if (shouldReRenderTable && state.extractedRows.length > 0) {
+                renderResultsTable();
+            }
+            showToast(`Updated column heading to "${nextLabel}".`, 'success');
+            return true;
+        }
+// ... existing code ... -->
+            // Maintain current configured columns as default column headers unless the user decides to edit
+            if (state.fields.length === 0) {
+                state.fields = loadPersistedConfiguredColumns();
+            }
+            renderFieldsList();
+
+            els.pageParityFilter.value = 'all';
+            els.pageRangeInput.value = '';
+            els.requiredKeywordInput.value = 'POLICY SCHEDULE';
+            els.sortOrderSelect.value = 'asc';
+
+            const arrayBuffer = doc.output('arraybuffer');
+            await parsePdfArrayBuffer(arrayBuffer, 'Sample_MultiPage_Policy_Schedules.pdf');
+            await runExtraction();
+        }
+// ... existing code ... -->
+            state.fields.push({
+                id: 'f_' + Date.now(),
+                label,
+                pdfLabel: label,
+                type,
+                position,
+                customRegex: ''
+            });
+            persistConfiguredColumns();
+            els.newFieldLabel.value = '';
+            renderFieldsList();
+            if (state.extractedRows.length > 0) renderResultsTable();
+        });
+
+        // Restore factory default configured columns explicitly if requested
+        if (els.btnRestoreDefaultColumns) {
+            els.btnRestoreDefaultColumns.addEventListener('click', () => {
+                state.fields = getDefaultConfiguredColumns();
+                persistConfiguredColumns();
+                renderFieldsList();
+                if (state.extractedRows.length > 0) {
+                    runExtraction();
+                } else {
+                    renderResultsTable();
+                }
+                showToast('Restored default configured column headers.', 'info');
+            });
+        }
+
+        // Field List Actions (Reorder, Remove, Position Select, Regex Edit)
+        els.fieldsList.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-action]');
+            if (!btn) return;
+            const action = btn.dataset.action;
+
+            if (action === 'remove') {
+                const id = btn.dataset.id;
+                state.fields = state.fields.filter(f => f.id !== id);
+                persistConfiguredColumns();
+                renderFieldsList();
+                if (state.extractedRows.length > 0) renderResultsTable();
+            } else if (action === 'move-up') {
+                const idx = parseInt(btn.dataset.index, 10);
+                if (idx > 0) {
+                    const temp = state.fields[idx - 1];
+                    state.fields[idx - 1] = state.fields[idx];
+                    state.fields[idx] = temp;
+                    persistConfiguredColumns();
+                    renderFieldsList();
+                    if (state.extractedRows.length > 0) renderResultsTable();
+                }
+            } else if (action === 'move-down') {
+                const idx = parseInt(btn.dataset.index, 10);
+                if (idx < state.fields.length - 1) {
+                    const temp = state.fields[idx + 1];
+                    state.fields[idx + 1] = state.fields[idx];
+                    state.fields[idx] = temp;
+                    persistConfiguredColumns();
+                    renderFieldsList();
+                    if (state.extractedRows.length > 0) renderResultsTable();
+                }
+            }
+        });
+// ... existing code ... -->
+        els.fieldsList.addEventListener('change', (e) => {
+            const select = e.target.closest('select[data-action="change-position"]');
+            if (!select) return;
+            const field = state.fields.find(f => f.id === select.dataset.id);
+            if (field) {
+                field.position = select.value;
+                persistConfiguredColumns();
+                renderFieldsList();
+                if (state.pages.length > 0) {
+                    runExtraction();
+                }
+            }
+        });
+
+        els.fieldsList.addEventListener('input', (e) => {
+            const input = e.target.closest('input[data-action="edit-regex"]');
+            if (!input) return;
+            const field = state.fields.find(f => f.id === input.dataset.id);
+            if (field) {
+                field.customRegex = input.value;
+                persistConfiguredColumns();
+            }
+        });
+// ... existing code ... -->
