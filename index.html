@@ -28,6 +28,9 @@
     <!-- pdf-lib CDN (for lossless extraction & splitting of individual pages from the uploaded PDF) -->
     <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 
+    <!-- JSZip CDN (for packaging split PDFs into a single ZIP archive with monthly sub-folders) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
     <!-- Google Identity Services (for authenticating & uploading directly to Google Drive Folder ID) -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 
@@ -221,7 +224,7 @@
                     <form id="add-field-form" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 p-3 rounded-2xl border border-slate-200">
                         <div class="sm:col-span-4">
                             <label for="new-field-label" class="sr-only">Exact PDF Label</label>
-                            <input type="text" id="new-field-label" placeholder="Exact PDF label (e.g., Insured)" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <input type="text" id="new-field-label" placeholder="Exact PDF label (e.g., Total Amount Due)" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
                         </div>
                         <div class="sm:col-span-3">
                             <label for="new-field-type" class="sr-only">Field Type</label>
@@ -229,6 +232,7 @@
                                 <option value="text">Text / ID</option>
                                 <option value="date">Date (Chronology Key)</option>
                                 <option value="currency">Currency / Number</option>
+                                <option value="formula">Calculated Formula</option>
                             </select>
                         </div>
                         <div class="sm:col-span-3">
@@ -248,10 +252,12 @@
 
                     <!-- Active Fields List -->
                     <div class="space-y-2">
-                        <div class="flex items-center justify-between text-xs text-slate-500 px-1">
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
                             <span>Configured Columns (<span id="field-count">0</span>)</span>
-                            <div class="flex items-center gap-2">
-                                <span>Saved as default headings unless edited</span>
+                            <div class="flex items-center gap-2.5">
+                                <button type="button" id="btn-set-default-columns" class="text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md transition cursor-pointer" title="Save the current configured columns as your default column headers">
+                                    <i class="fa-solid fa-bookmark mr-1"></i>Set as Default
+                                </button>
                                 <button type="button" id="btn-restore-default-columns" class="text-[11px] font-medium text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer" title="Restore factory default column headers">
                                     Restore Defaults
                                 </button>
@@ -311,6 +317,11 @@
                     <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 cursor-pointer select-none" title="Include the PDF Page number column in the downloaded Excel file">
                         <input type="checkbox" id="chk-excel-include-page" checked class="rounded text-emerald-600 focus:ring-emerald-500">
                         <span>Include Page #</span>
+                    </label>
+
+                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 cursor-pointer select-none" title="Divide extracted records into separate monthly tabs (e.g. Jan 2027, Feb 2027) when dates span multiple months">
+                        <input type="checkbox" id="chk-excel-split-months" checked class="rounded text-emerald-600 focus:ring-emerald-500">
+                        <span>Split by Month Sheets</span>
                     </label>
 
                     <button id="btn-export-excel" type="button" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer" title="Download as Microsoft Excel (.xlsx) spreadsheet">
@@ -390,7 +401,7 @@
                     </div>
                     <div>
                         <h3 class="text-sm sm:text-base font-bold text-slate-900">Split Individual PDFs &amp; Save to Google Drive</h3>
-                        <p class="text-xs text-slate-500">Groups pages by unique <strong>Insured Name + Policy Number</strong> &amp; saves as <code>[Year] Renewal Notice- [Risk Id] [INSURED].pdf</code></p>
+                        <p class="text-xs text-slate-500">Groups pages by unique <strong>Insured Name + Policy Number</strong> &amp; saves as <code>[YEAR] Renewal Notice-[RISK ID] [INSURED].pdf</code></p>
                     </div>
                 </div>
                 <button id="btn-close-drive-modal" type="button" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 flex items-center justify-center transition cursor-pointer">
@@ -463,6 +474,7 @@
                             <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold sticky top-0">
                                 <tr>
                                     <th class="py-2.5 px-3">Pages</th>
+                                    <th class="py-2.5 px-3">Month Sub-Folder</th>
                                     <th class="py-2.5 px-3">Unique Key (Insured + Policy)</th>
                                     <th class="py-2.5 px-3">Generated File Name (.pdf)</th>
                                     <th class="py-2.5 px-3 text-right">Status / Action</th>
@@ -477,7 +489,7 @@
             <!-- Modal Footer -->
             <div class="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
                 <button id="btn-download-split-local" type="button" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold transition inline-flex items-center gap-2 cursor-pointer">
-                    <i class="fa-solid fa-download text-indigo-600"></i> Download All Split PDFs Locally
+                    <i class="fa-solid fa-file-zipper text-indigo-600"></i> Download Split PDFs (.zip by Month)
                 </button>
                 <div class="flex items-center gap-2">
                     <button id="btn-close-drive-footer" type="button" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium transition cursor-pointer">Cancel</button>
@@ -498,19 +510,24 @@
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
 
-        const DEFAULT_COLUMNS_STORAGE_KEY = 'docuchronicle_configured_columns_v1';
+        const DEFAULT_COLUMNS_STORAGE_KEY = 'docuchronicle_configured_columns_v3';
 
-        function getDefaultConfiguredColumns() {
+        function getFactoryConfiguredColumns() {
             return [
-                { id: 'f1', label: 'Effective Date', pdfLabel: 'Effective Date', type: 'date', position: 'auto', customRegex: '' },
-                { id: 'f2', label: 'Policy Number', pdfLabel: 'Policy Number', type: 'text', position: 'same_line', customRegex: '' },
-                { id: 'f3', label: 'Insured', pdfLabel: 'Insured', type: 'text', position: 'below', customRegex: '' },
-                { id: 'f4', label: 'Agency', pdfLabel: 'Agency', type: 'text', position: 'below', customRegex: '' },
-                { id: 'f5', label: 'Sum Insured', pdfLabel: 'Sum Insured', type: 'currency', position: 'below', customRegex: '' }
+                { id: 'f1', label: 'INSURED', pdfLabel: 'INSURED', type: 'text', position: 'below', customRegex: '' },
+                { id: 'f2', label: 'POLICY NO.', pdfLabel: 'POLICY NO.', type: 'text', position: 'same_line', customRegex: '' },
+                { id: 'f3', label: 'PRODUCT', pdfLabel: 'PRODUCT', type: 'text', position: 'auto', customRegex: '' },
+                { id: 'f4', label: 'Risk Id:', pdfLabel: 'Risk Id:', type: 'text', position: 'auto', customRegex: '' },
+                { id: 'f5', label: 'AGENCY', pdfLabel: 'AGENCY', type: 'text', position: 'below', customRegex: '' },
+                { id: 'f6', label: 'Cover Type', pdfLabel: 'Cover Type', type: 'text', position: 'auto', customRegex: '' },
+                { id: 'f7', label: 'Sum Insured/Limit of Liability', pdfLabel: 'Sum Insured/Limit of Liability', type: 'currency', position: 'below', customRegex: '' },
+                { id: 'f8', label: 'Total Amount Due', pdfLabel: 'Total Amount Due', type: 'currency', position: 'auto', customRegex: '' },
+                { id: 'f9', label: 'Premium Net of Levies', pdfLabel: 'Premium Net of Levies', type: 'formula', position: 'formula_net_premium', customRegex: '' },
+                { id: 'f10', label: 'Rate Applied', pdfLabel: 'Rate Applied', type: 'formula', position: 'formula_rate_applied', customRegex: '' }
             ];
         }
 
-        function loadPersistedConfiguredColumns() {
+        function getDefaultConfiguredColumns() {
             try {
                 const saved = localStorage.getItem(DEFAULT_COLUMNS_STORAGE_KEY);
                 if (saved) {
@@ -522,14 +539,15 @@
             } catch (e) {
                 // Ignore storage access errors
             }
-            return getDefaultConfiguredColumns();
+            return getFactoryConfiguredColumns();
         }
 
-        function persistConfiguredColumns() {
+        function saveColumnsAsDefault() {
             try {
                 localStorage.setItem(DEFAULT_COLUMNS_STORAGE_KEY, JSON.stringify(state.fields));
+                showToast('Saved current configured columns as your default.', 'success');
             } catch (e) {
-                // Ignore storage quota/access errors
+                showToast('Unable to save default columns to browser storage.', 'error');
             }
         }
 
@@ -544,7 +562,7 @@
             fileName: '',
             pdfBytes: null,
             pages: [],
-            fields: loadPersistedConfiguredColumns(),
+            fields: getDefaultConfiguredColumns(),
             extractedRows: [],
             searchQuery: '',
             driveAccessToken: '',
@@ -552,7 +570,7 @@
         };
 
         /**
-         * DOM Element References
+         * DOM Elements Cache
          */
         const els = {
             dropZone: document.getElementById('drop-zone'),
@@ -572,21 +590,23 @@
             newFieldLabel: document.getElementById('new-field-label'),
             newFieldType: document.getElementById('new-field-type'),
             newFieldPosition: document.getElementById('new-field-position'),
+            btnSetDefaultColumns: document.getElementById('btn-set-default-columns'),
             btnRestoreDefaultColumns: document.getElementById('btn-restore-default-columns'),
             fieldsList: document.getElementById('fields-list'),
             fieldCount: document.getElementById('field-count'),
             btnExtract: document.getElementById('btn-extract'),
             btnLoadSample: document.getElementById('btn-load-sample'),
             btnResetAll: document.getElementById('btn-reset-all'),
-            resultsTableHead: document.getElementById('results-table-head'),
-            resultsTableBody: document.getElementById('results-table-body'),
             rowCountBadge: document.getElementById('row-count-badge'),
             resultsSubtitle: document.getElementById('results-subtitle'),
             tableSearchInput: document.getElementById('table-search-input'),
+            resultsTableHead: document.getElementById('results-table-head'),
+            resultsTableBody: document.getElementById('results-table-body'),
             btnCopyTable: document.getElementById('btn-copy-table'),
             btnCopyMarkdown: document.getElementById('btn-copy-markdown'),
             btnExportJson: document.getElementById('btn-export-json'),
             chkExcelIncludePage: document.getElementById('chk-excel-include-page'),
+            chkExcelSplitMonths: document.getElementById('chk-excel-split-months'),
             btnExportExcel: document.getElementById('btn-export-excel'),
             btnPrintTable: document.getElementById('btn-print-table'),
             inspectorModal: document.getElementById('inspector-modal'),
@@ -594,7 +614,6 @@
             inspectorRawText: document.getElementById('inspector-raw-text'),
             btnCloseInspector: document.getElementById('btn-close-inspector'),
             btnCloseInspectorFooter: document.getElementById('btn-close-inspector-footer'),
-            toastContainer: document.getElementById('toast-container'),
             btnOpenDriveModal: document.getElementById('btn-open-drive-modal'),
             driveSplitModal: document.getElementById('drive-split-modal'),
             btnCloseDriveModal: document.getElementById('btn-close-drive-modal'),
@@ -616,36 +635,8 @@
         };
 
         /**
-         * Toast Notification Helper
+         * Utility: Escape HTML safely
          */
-        function showToast(message, type = 'info') {
-            const toast = document.createElement('div');
-            const colors = {
-                info: 'bg-slate-900 text-white border-slate-700',
-                success: 'bg-emerald-600 text-white border-emerald-500',
-                warning: 'bg-amber-600 text-white border-amber-500',
-                error: 'bg-rose-600 text-white border-rose-500'
-            };
-            const icons = {
-                info: 'fa-circle-info',
-                success: 'fa-circle-check',
-                warning: 'fa-triangle-exclamation',
-                error: 'fa-circle-exclamation'
-            };
-            toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-medium transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
-            toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span class="flex-1">${escapeHtml(message)}</span>`;
-            els.toastContainer.appendChild(toast);
-
-            requestAnimationFrame(() => {
-                toast.classList.remove('translate-y-2', 'opacity-0');
-            });
-
-            setTimeout(() => {
-                toast.classList.add('opacity-0', 'translate-y-2');
-                setTimeout(() => toast.remove(), 300);
-            }, 3600);
-        }
-
         function escapeHtml(str) {
             if (str === null || str === undefined) return '';
             return String(str)
@@ -656,91 +647,112 @@
                 .replace(/'/g, '&#039;');
         }
 
-        function escapeRegExp(str) {
-            return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        /**
+         * Utility: Toast notification banner
+         */
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
+            const styles = {
+                success: 'bg-emerald-900 text-white border-emerald-700',
+                error: 'bg-rose-900 text-white border-rose-700',
+                warning: 'bg-amber-900 text-white border-amber-700',
+                info: 'bg-slate-900 text-white border-slate-700'
+            };
+
+            const icons = {
+                success: 'fa-circle-check text-emerald-400',
+                error: 'fa-circle-exclamation text-rose-400',
+                warning: 'fa-triangle-exclamation text-amber-400',
+                info: 'fa-circle-info text-indigo-400'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto flex items-start gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-xs font-medium transition-all duration-300 ${styles[type] || styles.info}`;
+            toast.innerHTML = `
+                <i class="fa-solid ${icons[type] || icons.info} mt-0.5 text-sm"></i>
+                <span class="flex-1 leading-relaxed">${escapeHtml(message)}</span>
+            `;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(6px)';
+                setTimeout(() => toast.remove(), 300);
+            }, 3800);
         }
 
         /**
-         * Rename a column heading explicitly when the user decides to edit it.
-         * Keeps `field.pdfLabel` and `field.id` intact so extraction and row data remain unaffected.
+         * Rename a column heading cleanly while preserving its underlying PDF match label
          */
         function renameColumnHeading(fieldId, newHeading, shouldReRenderTable = true) {
-            const field = state.fields.find(f => f.id === fieldId);
-            if (!field) return false;
             const trimmed = (newHeading || '').trim();
-            if (!trimmed || trimmed === field.label) return false;
-
-            const duplicate = state.fields.some(f => f.id !== fieldId && f.label.toLowerCase() === trimmed.toLowerCase());
-            if (duplicate) {
-                showToast(`Column heading "${trimmed}" already exists.`, 'warning');
+            if (!trimmed) {
+                showToast('Column heading cannot be empty.', 'warning');
                 return false;
             }
+            const field = state.fields.find(f => f.id === fieldId);
+            if (!field) return false;
+            if (field.label === trimmed) return true;
 
             field.label = trimmed;
-            persistConfiguredColumns();
             renderFieldsList();
             if (shouldReRenderTable && state.extractedRows.length > 0) {
                 renderResultsTable();
             }
-            showToast(`Updated column heading to "${trimmed}".`, 'success');
+            showToast(`Updated column heading to "${trimmed}". Click "Set as Default" to keep permanently.`, 'success');
             return true;
         }
 
         /**
-         * Render Configured Column Headers List
+         * Render Configured Columns list
          */
         function renderFieldsList() {
             els.fieldCount.textContent = state.fields.length;
             if (state.fields.length === 0) {
-                els.fieldsList.innerHTML = `<div class="text-xs text-slate-400 text-center py-4 border border-dashed border-slate-200 rounded-xl">No column headers configured. Add an exact PDF label above.</div>`;
+                els.fieldsList.innerHTML = `
+                    <div class="text-center py-6 px-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-500">
+                        No columns configured yet. Type an exact PDF label above and click <strong>Add</strong>.
+                    </div>
+                `;
                 return;
             }
 
-            els.fieldsList.innerHTML = state.fields.map((field, idx) => {
-                const typeBadge = field.type === 'date'
-                    ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">Date Key</span>`
-                    : field.type === 'currency'
-                        ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Currency</span>`
-                        : `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">Text</span>`;
-
-                const pdfMatchHint = field.pdfLabel && field.pdfLabel !== field.label
-                    ? `<span class="text-[10px] text-slate-400 truncate" title="Matches '${escapeHtml(field.pdfLabel)}' on PDF">PDF: ${escapeHtml(field.pdfLabel)}</span>`
-                    : '';
-
+            els.fieldsList.innerHTML = state.fields.map((field, index) => {
+                const isRenamed = field.pdfLabel && field.pdfLabel !== field.label;
                 return `
-                    <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/80 hover:bg-slate-50 border border-slate-200 transition">
+                    <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white transition">
                         <div class="flex items-center gap-2 min-w-0 flex-1">
-                            <div class="flex flex-col">
-                                <button type="button" data-action="move-up" data-index="${idx}" ${idx === 0 ? 'disabled' : ''} class="text-slate-400 hover:text-slate-700 disabled:opacity-30 text-[10px] leading-none cursor-pointer" title="Move left/up">
-                                    <i class="fa-solid fa-chevron-up"></i>
-                                </button>
-                                <button type="button" data-action="move-down" data-index="${idx}" ${idx === state.fields.length - 1 ? 'disabled' : ''} class="text-slate-400 hover:text-slate-700 disabled:opacity-30 text-[10px] leading-none mt-0.5 cursor-pointer" title="Move right/down">
-                                    <i class="fa-solid fa-chevron-down"></i>
-                                </button>
-                            </div>
+                            <span class="w-5 h-5 rounded-md bg-indigo-100 text-indigo-700 text-[11px] font-bold flex items-center justify-center shrink-0">${index + 1}</span>
                             <div class="min-w-0 flex-1">
-                                <div class="flex items-center gap-1.5">
-                                    <input type="text" data-action="edit-heading" data-id="${field.id}" value="${escapeHtml(field.label)}" title="Click to edit table column heading" class="text-xs font-semibold text-slate-900 bg-transparent hover:bg-white focus:bg-white px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-indigo-500 focus:outline-none w-36 sm:w-44 truncate">
-                                    ${typeBadge}
-                                </div>
-                                ${pdfMatchHint}
+                                <input type="text" data-action="edit-heading" data-id="${field.id}" value="${escapeHtml(field.label)}" title="Edit table column heading" class="w-full text-xs font-semibold text-slate-900 bg-transparent hover:bg-slate-100 focus:bg-white px-1.5 py-0.5 rounded-md border border-transparent focus:border-indigo-400 focus:outline-none">
+                                ${isRenamed ? `<div class="text-[10px] text-slate-400 px-1.5 truncate">PDF Label: <code>${escapeHtml(field.pdfLabel)}</code></div>` : ''}
                             </div>
                         </div>
 
-                        <div class="flex items-center gap-1.5">
-                            <select data-action="change-position" data-id="${field.id}" class="text-[11px] px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500" title="Extraction position relative to PDF label">
-                                <option value="below" ${field.position === 'below' ? 'selected' : ''}>↓ Line Below Label</option>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <select data-action="change-position" data-id="${field.id}" class="text-[11px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500" title="Value position or formula rule">
+                                <option value="below" ${field.position === 'below' ? 'selected' : ''}>↓ Line Below</option>
                                 <option value="same_line" ${field.position === 'same_line' ? 'selected' : ''}>→ Same Line</option>
-                                <option value="auto" ${field.position === 'auto' ? 'selected' : ''}>Auto (Same / Below)</option>
-                                <option value="regex" ${field.position === 'regex' ? 'selected' : ''}>Custom Regex</option>
+                                <option value="auto" ${field.position === 'auto' ? 'selected' : ''}>Auto</option>
+                                <option value="regex" ${field.position === 'regex' ? 'selected' : ''}>Regex</option>
+                                <option value="formula_net_premium" ${field.position === 'formula_net_premium' ? 'selected' : ''}>ƒx Total Due × 0.9955</option>
+                                <option value="formula_rate_applied" ${field.position === 'formula_rate_applied' ? 'selected' : ''}>ƒx Net Prem ÷ Sum Ins (%)</option>
                             </select>
 
                             ${field.position === 'regex' ? `
                                 <input type="text" data-action="edit-regex" data-id="${field.id}" value="${escapeHtml(field.customRegex || '')}" placeholder="Regex (group 1)" class="w-28 text-[11px] font-mono px-2 py-1 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500">
                             ` : ''}
 
-                            <button type="button" data-action="remove" data-id="${field.id}" class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition cursor-pointer" title="Remove column">
-                                <i class="fa-solid fa-trash-can text-xs"></i>
+                            <button type="button" data-action="move-up" data-index="${index}" ${index === 0 ? 'disabled' : ''} class="w-6 h-6 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-600 text-[11px] flex items-center justify-center cursor-pointer" title="Move column left">
+                                <i class="fa-solid fa-arrow-up"></i>
+                            </button>
+                            <button type="button" data-action="move-down" data-index="${index}" ${index === state.fields.length - 1 ? 'disabled' : ''} class="w-6 h-6 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-600 text-[11px] flex items-center justify-center cursor-pointer" title="Move column right">
+                                <i class="fa-solid fa-arrow-down"></i>
+                            </button>
+                            <button type="button" data-action="remove" data-id="${field.id}" class="w-6 h-6 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] flex items-center justify-center cursor-pointer" title="Remove column">
+                                <i class="fa-solid fa-trash-can"></i>
                             </button>
                         </div>
                     </div>
@@ -749,318 +761,239 @@
         }
 
         /**
-         * Parse PDF ArrayBuffer with PDF.js preserving spatial line & segment coordinates
+         * Parse numeric value from formatted currency/number strings (e.g., "KES 3,450,000.00" -> 3450000)
+         */
+        function parseNumericValue(val) {
+            if (val === null || val === undefined) return NaN;
+            const cleaned = String(val).replace(/[^0-9.\-]/g, '');
+            if (!cleaned || cleaned === '-' || cleaned === '.') return NaN;
+            const num = parseFloat(cleaned);
+            return isNaN(num) ? NaN : num;
+        }
+
+        /**
+         * Parse a multi-page PDF ArrayBuffer into structured pages with spatial lines
          */
         async function parsePdfArrayBuffer(arrayBuffer, fileName) {
             if (typeof pdfjsLib === 'undefined') {
-                showToast('PDF.js library is still loading. Please try again in a moment.', 'warning');
-                return;
+                throw new Error('PDF.js library failed to load.');
             }
+            state.fileName = fileName;
+            state.pdfBytes = arrayBuffer.slice(0);
 
-            try {
-                state.fileName = fileName;
-                // Keep a clean copy of the original PDF bytes for lossless splitting via pdf-lib
-                state.pdfBytes = arrayBuffer.slice(0);
+            const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+            const pdf = await loadingTask.promise;
+            const parsedPages = [];
 
-                const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
-                const pdf = await loadingTask.promise;
-                const numPages = pdf.numPages;
-                const parsedPages = [];
+            for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+                const page = await pdf.getPage(pageNum);
+                const textContent = await page.getTextContent();
 
-                for (let p = 1; p <= numPages; p++) {
-                    const page = await pdf.getPage(p);
-                    const textContent = await page.getTextContent();
+                // Group text items into visual lines by Y coordinate (within 4pt tolerance)
+                const lineBuckets = [];
+                for (const item of textContent.items) {
+                    if (!item.str || !item.str.trim()) continue;
+                    const x = item.transform[4];
+                    const y = item.transform[5];
+                    let bucket = lineBuckets.find(b => Math.abs(b.y - y) <= 4.5);
+                    if (!bucket) {
+                        bucket = { y, items: [] };
+                        lineBuckets.push(bucket);
+                    }
+                    bucket.items.push({ str: item.str.trim(), x, y });
+                }
 
-                    // Group text items by Y coordinate (within 3.5pt tolerance) to reconstruct exact lines
-                    const rawItems = textContent.items
-                        .filter(item => item.str && item.str.trim().length > 0)
-                        .map(item => ({
-                            str: item.str,
-                            x: item.transform[4],
-                            y: item.transform[5],
-                            width: item.width || 0
-                        }));
-
-                    // Sort top-to-bottom (descending Y in PDF coordinates), then left-to-right (ascending X)
-                    rawItems.sort((a, b) => {
-                        if (Math.abs(b.y - a.y) > 3.5) {
-                            return b.y - a.y;
-                        }
-                        return a.x - b.x;
-                    });
-
-                    const lineGroups = [];
-                    for (const item of rawItems) {
-                        const existingLine = lineGroups.find(lg => Math.abs(lg.y - item.y) <= 3.5);
-                        if (existingLine) {
-                            existingLine.items.push(item);
+                // Sort lines top-to-bottom (descending Y in PDF coordinates) and left-to-right (ascending X)
+                lineBuckets.sort((a, b) => b.y - a.y);
+                const lines = lineBuckets.map(bucket => {
+                    bucket.items.sort((a, b) => a.x - b.x);
+                    const segments = [];
+                    let currentSeg = null;
+                    for (const it of bucket.items) {
+                        if (!currentSeg) {
+                            currentSeg = { text: it.str, x: it.x };
+                        } else if (it.x - (currentSeg.x + currentSeg.text.length * 4.5) > 18) {
+                            segments.push(currentSeg);
+                            currentSeg = { text: it.str, x: it.x };
                         } else {
-                            lineGroups.push({ y: item.y, items: [item] });
+                            currentSeg.text += ' ' + it.str;
                         }
                     }
+                    if (currentSeg) segments.push(currentSeg);
+                    return {
+                        y: bucket.y,
+                        text: segments.map(s => s.text).join('   '),
+                        segments
+                    };
+                });
 
-                    const structuredLines = lineGroups.map(lg => {
-                        lg.items.sort((a, b) => a.x - b.x);
-                        // Build horizontal segments separated by large X gaps (multi-column layout support)
-                        const segments = [];
-                        let currentSeg = null;
-                        for (const it of lg.items) {
-                            if (!currentSeg) {
-                                currentSeg = { text: it.str, minX: it.x, maxX: it.x + it.width };
-                            } else {
-                                const gap = it.x - currentSeg.maxX;
-                                if (gap > 24) {
-                                    currentSeg.text = currentSeg.text.trim();
-                                    segments.push(currentSeg);
-                                    currentSeg = { text: it.str, minX: it.x, maxX: it.x + it.width };
-                                } else {
-                                    currentSeg.text += (gap > 2 ? ' ' : '') + it.str;
-                                    currentSeg.maxX = Math.max(currentSeg.maxX, it.x + it.width);
-                                }
-                            }
-                        }
-                        if (currentSeg) {
-                            currentSeg.text = currentSeg.text.trim();
-                            segments.push(currentSeg);
-                        }
-
-                        const fullLineText = segments.map(s => s.text).join('   ');
-                        return {
-                            y: lg.y,
-                            text: fullLineText,
-                            segments
-                        };
-                    });
-
-                    const lines = structuredLines.map(sl => sl.text);
-                    const fullText = lines.join('\n');
-
-                    parsedPages.push({
-                        pageNumber: p,
-                        text: fullText,
-                        lines,
-                        structuredLines
-                    });
-                }
-
-                state.pages = parsedPages;
-                els.dropZoneTitle.textContent = fileName;
-                els.dropZoneSubtitle.textContent = `${numPages} page${numPages === 1 ? '' : 's'} parsed locally — ready to extract`;
-                els.pdfPageBadge.textContent = `${numPages} Page${numPages === 1 ? '' : 's'} Loaded`;
-                els.pdfPageBadge.classList.remove('hidden');
-
-                updateMatchedPagesPreview();
-                showToast(`Loaded "${fileName}" (${numPages} pages).`, 'success');
-            } catch (err) {
-                console.error('PDF parsing error:', err);
-                showToast(`Failed to read PDF: ${err.message || 'Invalid PDF file'}`, 'error');
+                parsedPages.push({
+                    pageNumber: pageNum,
+                    lines,
+                    text: lines.map(l => l.text).join('\n')
+                });
             }
+
+            state.pages = parsedPages;
+            els.dropZoneTitle.textContent = fileName;
+            els.dropZoneSubtitle.textContent = `${parsedPages.length} page${parsedPages.length === 1 ? '' : 's'} ready for extraction`;
+            els.pdfPageBadge.textContent = `${parsedPages.length} Pages Loaded`;
+            els.pdfPageBadge.classList.remove('hidden');
+            getTargetPages();
         }
 
         /**
-         * Parse Page Range String (e.g. "1-5, 8, 10-12")
+         * Filter pages based on Odd/Even parity, Page Range, and Required Keyword
          */
-        function parsePageRangeSet(rangeStr, totalPages) {
-            if (!rangeStr || !rangeStr.trim()) return null;
-            const set = new Set();
-            const parts = rangeStr.split(',');
-            for (const part of parts) {
-                const trimmed = part.trim();
-                if (!trimmed) continue;
-                if (trimmed.includes('-')) {
-                    const [startRaw, endRaw] = trimmed.split('-');
-                    const start = Math.max(1, parseInt(startRaw, 10) || 1);
-                    const end = Math.min(totalPages, parseInt(endRaw, 10) || totalPages);
-                    for (let i = start; i <= end; i++) set.add(i);
-                } else {
-                    const num = parseInt(trimmed, 10);
-                    if (!isNaN(num) && num >= 1 && num <= totalPages) set.add(num);
-                }
+        function getTargetPages() {
+            if (!state.pages.length) {
+                els.matchedPagesBadge.classList.add('hidden');
+                return [];
             }
-            return set;
-        }
-
-        /**
-         * Return pages matching Parity (Odd/Even), Page Range, and Required Keyword
-         */
-        function getFilteredTargetPages() {
-            if (!state.pages || state.pages.length === 0) return [];
             const parity = els.pageParityFilter.value;
-            const rangeSet = parsePageRangeSet(els.pageRangeInput.value, state.pages.length);
+            const rangeRaw = els.pageRangeInput.value.trim();
             const keyword = els.requiredKeywordInput.value.trim().toLowerCase();
 
-            return state.pages.filter(page => {
-                if (parity === 'odd' && page.pageNumber % 2 === 0) return false;
-                if (parity === 'even' && page.pageNumber % 2 !== 0) return false;
-                if (rangeSet && !rangeSet.has(page.pageNumber)) return false;
-                if (keyword && !page.text.toLowerCase().includes(keyword)) return false;
+            let allowedSet = null;
+            if (rangeRaw) {
+                allowedSet = new Set();
+                rangeRaw.split(',').forEach(part => {
+                    const trimmed = part.trim();
+                    if (trimmed.includes('-')) {
+                        const [startStr, endStr] = trimmed.split('-');
+                        const s = parseInt(startStr, 10);
+                        const e = parseInt(endStr, 10);
+                        if (!isNaN(s) && !isNaN(e)) {
+                            for (let p = Math.min(s, e); p <= Math.max(s, e); p++) allowedSet.add(p);
+                        }
+                    } else {
+                        const n = parseInt(trimmed, 10);
+                        if (!isNaN(n)) allowedSet.add(n);
+                    }
+                });
+            }
+
+            const matched = state.pages.filter(p => {
+                if (parity === 'odd' && p.pageNumber % 2 === 0) return false;
+                if (parity === 'even' && p.pageNumber % 2 !== 0) return false;
+                if (allowedSet && !allowedSet.has(p.pageNumber)) return false;
+                if (keyword && !p.text.toLowerCase().includes(keyword)) return false;
                 return true;
             });
-        }
 
-        function updateMatchedPagesPreview() {
-            if (!state.pages || state.pages.length === 0) {
-                els.matchedPagesBadge.classList.add('hidden');
-                return;
-            }
-            const matched = getFilteredTargetPages();
             els.matchedPagesBadge.textContent = `${matched.length} of ${state.pages.length} pages matched`;
             els.matchedPagesBadge.classList.remove('hidden');
+            return matched;
         }
 
         /**
-         * Check if an extracted numeric/currency string equals zero (e.g. "0.00", "$0.00", "KES 0.00", "0")
+         * Helper: Check if an extracted value represents zero (e.g. "0.00", "$0.00", "KES 0.00", "0")
          */
         function isZeroAmountValue(val) {
             if (!val) return false;
-            const cleaned = String(val).replace(/[^0-9.-]/g, '');
-            if (!cleaned || !/\d/.test(cleaned)) return false;
-            const num = parseFloat(cleaned);
+            const trimmed = String(val).trim();
+            if (!/\d/.test(trimmed)) return false;
+            const num = parseNumericValue(trimmed);
             return !isNaN(num) && num === 0;
         }
 
         /**
-         * Helper to extract the text on line `targetIdx` aligned horizontally with `anchorSeg`
+         * Extract a single configured field from a PDF page using spatial & label-value rules
          */
-        function pickLineValueAt(structuredLines, targetIdx, anchorSeg) {
-            if (targetIdx < 0 || targetIdx >= structuredLines.length) return '';
-            const targetLine = structuredLines[targetIdx];
-            if (!targetLine || !targetLine.segments || targetLine.segments.length === 0) {
-                return (targetLine?.text || '').trim();
-            }
+        function extractFieldFromPageRule(pageObj, field) {
+            const searchLabel = (field.pdfLabel || field.label || '').trim();
+            if (!searchLabel) return '';
 
-            if (anchorSeg) {
-                // Find segment on the target line whose X position overlaps or aligns closely with the label segment
-                let bestSeg = null;
-                let bestDist = Infinity;
-                for (const seg of targetLine.segments) {
-                    const overlaps = seg.minX <= anchorSeg.maxX + 35 && seg.maxX >= anchorSeg.minX - 35;
-                    const dist = Math.abs(seg.minX - anchorSeg.minX);
-                    if (overlaps && dist < bestDist) {
-                        bestDist = dist;
-                        bestSeg = seg;
-                    }
-                }
-                if (bestSeg) return bestSeg.text.trim();
-            }
-
-            return targetLine.segments[0].text.trim();
-        }
-
-        /**
-         * Rule-Based Spatial Field Extraction from a Single Page
-         */
-        function extractFieldFromPageRule(page, field) {
-            const matchLabel = (field.pdfLabel || field.label || '').trim();
-            if (!matchLabel) return '';
-
-            // 1. Custom Regex Mode
             if (field.position === 'regex' && field.customRegex) {
                 try {
-                    const re = new RegExp(field.customRegex, 'im');
-                    const m = page.text.match(re);
-                    if (m) return (m[1] || m[0] || '').trim();
+                    const rx = new RegExp(field.customRegex, 'im');
+                    const m = pageObj.text.match(rx);
+                    return m ? (m[1] || m[0] || '').trim() : '';
                 } catch (e) {
                     return '';
                 }
             }
 
-            const escaped = escapeRegExp(matchLabel);
-            const labelRegex = new RegExp(`^\\s*${escaped}\\s*[:\\-]?\\s*(.*)$`, 'i');
-            const inlineRegex = new RegExp(`${escaped}\\s*[:\\-]?\\s*([^\\n]+)`, 'i');
-            const isCurrencyOrLimit = field.type === 'currency' || /sum\s*insured|limit\s*of\s*liability/i.test(matchLabel);
+            const escapedLabel = searchLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const labelRegex = new RegExp(escapedLabel + '\\s*:?\\s*(.*)$', 'i');
+            const isSumOrLimitField = /sum\s*insured|limit\s*of\s*liability/i.test(searchLabel) || /sum\s*insured|limit\s*of\s*liability/i.test(field.label || '');
 
-            const sLines = page.structuredLines || [];
+            for (let i = 0; i < pageObj.lines.length; i++) {
+                const line = pageObj.lines[i];
 
-            for (let i = 0; i < sLines.length; i++) {
-                const line = sLines[i];
+                // Check individual spatial segments first
                 for (let sIdx = 0; sIdx < line.segments.length; sIdx++) {
                     const seg = line.segments[sIdx];
                     const segMatch = seg.text.match(labelRegex);
-
                     if (segMatch) {
-                        const trailingSameSeg = (segMatch[1] || '').trim();
-                        const nextSegSameLine = line.segments[sIdx + 1] ? line.segments[sIdx + 1].text.trim() : '';
+                        const inlineAfter = (segMatch[1] || '').trim();
+                        const rightSeg = line.segments[sIdx + 1] ? line.segments[sIdx + 1].text.trim() : '';
+                        const sameLineVal = inlineAfter || rightSeg;
 
-                        if (field.position === 'below') {
-                            let belowVal = pickLineValueAt(sLines, i + 1, seg);
-                            // If Sum Insured / Limit of Liability is 0.00, pick value in the next line below
-                            if (isCurrencyOrLimit && isZeroAmountValue(belowVal) && i + 2 < sLines.length) {
-                                const nextBelowVal = pickLineValueAt(sLines, i + 2, seg);
-                                if (nextBelowVal) belowVal = nextBelowVal;
+                        // Helper to find closest aligned value on a given line index
+                        const getBelowLineVal = (targetLineIdx) => {
+                            if (targetLineIdx >= pageObj.lines.length) return '';
+                            const nextLine = pageObj.lines[targetLineIdx];
+                            if (!nextLine.segments.length) return '';
+                            let bestSeg = nextLine.segments[0];
+                            let bestDist = Math.abs(bestSeg.x - seg.x);
+                            for (const cand of nextLine.segments) {
+                                const d = Math.abs(cand.x - seg.x);
+                                if (d < bestDist) {
+                                    bestDist = d;
+                                    bestSeg = cand;
+                                }
                             }
-                            if (belowVal) return belowVal;
-                        }
+                            return bestDist <= 140 ? bestSeg.text.trim() : nextLine.segments[0].text.trim();
+                        };
+
+                        let extracted = '';
+                        let usedLineIdx = i;
 
                         if (field.position === 'same_line') {
-                            if (trailingSameSeg) return trailingSameSeg;
-                            if (nextSegSameLine) return nextSegSameLine;
+                            extracted = sameLineVal;
+                        } else if (field.position === 'below') {
+                            extracted = getBelowLineVal(i + 1);
+                            usedLineIdx = i + 1;
+                        } else {
+                            // auto: prefer same-line value if available, otherwise line below
+                            if (sameLineVal) {
+                                extracted = sameLineVal;
+                            } else {
+                                extracted = getBelowLineVal(i + 1);
+                                usedLineIdx = i + 1;
+                            }
                         }
 
-                        if (field.position === 'auto') {
-                            if (trailingSameSeg) return trailingSameSeg;
-                            if (nextSegSameLine) return nextSegSameLine;
-                            let belowVal = pickLineValueAt(sLines, i + 1, seg);
-                            if (isCurrencyOrLimit && isZeroAmountValue(belowVal) && i + 2 < sLines.length) {
-                                const nextBelowVal = pickLineValueAt(sLines, i + 2, seg);
-                                if (nextBelowVal) belowVal = nextBelowVal;
-                            }
-                            if (belowVal) return belowVal;
+                        // If Sum Insured / Limit of Liability evaluates to 0.00, pick value in the next line below
+                        if ((isSumOrLimitField || field.type === 'currency') && isZeroAmountValue(extracted)) {
+                            const nextBelow = getBelowLineVal(usedLineIdx + 1);
+                            if (nextBelow) return nextBelow;
                         }
+
+                        if (extracted) return extracted;
                     }
                 }
             }
 
-            // Fallback full-text inline match
-            const fallbackMatch = page.text.match(inlineRegex);
+            // Fallback full-text regex match
+            const fallbackMatch = pageObj.text.match(new RegExp(escapedLabel + '\\s*:?\\s*([^\\n]+)', 'i'));
             if (fallbackMatch && fallbackMatch[1]) {
                 return fallbackMatch[1].trim();
             }
-
             return '';
         }
 
         /**
-         * Parse Date Strings into Timestamps for Chronological Sorting
+         * Optional Gemini AI extraction for unstructured PDF pages
          */
-        function parseFlexibleDate(dateStr) {
-            if (!dateStr) return null;
-            const cleaned = dateStr.trim();
+        async function extractPageWithGemini(pageObj, apiKey) {
+            const fieldDescriptions = state.fields
+                .filter(f => f.position !== 'formula_net_premium' && f.position !== 'formula_rate_applied')
+                .map(f => `"${f.id}": "${f.pdfLabel || f.label}"`)
+                .join(', ');
 
-            // ISO YYYY-MM-DD or YYYY/MM/DD
-            const iso = cleaned.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-            if (iso) {
-                const d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
-                if (!isNaN(d.getTime())) return d.getTime();
-            }
-
-            // DD/MM/YYYY or DD-MM-YYYY or MM/DD/YYYY
-            const dmy = cleaned.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
-            if (dmy) {
-                let p1 = Number(dmy[1]);
-                let p2 = Number(dmy[2]);
-                let yr = Number(dmy[3]);
-                if (yr < 100) yr += 2000;
-                // Prefer DD/MM/YYYY when p1 > 12 (common in Kenya / Commonwealth insurance schedules)
-                const day = p1 > 12 ? p1 : (p2 > 12 ? p2 : p1);
-                const month = p1 > 12 ? p2 : (p2 > 12 ? p1 : p2);
-                const d = new Date(yr, month - 1, day);
-                if (!isNaN(d.getTime())) return d.getTime();
-            }
-
-            // Named month e.g. "15 Jan 2027" or "January 15, 2027"
-            const parsedNative = Date.parse(cleaned);
-            if (!isNaN(parsedNative)) return parsedNative;
-
-            return null;
-        }
-
-        /**
-         * Optional Gemini AI Extraction for Unstructured Pages
-         */
-        async function extractPageWithGemini(page, fields, apiKey) {
-            const schemaKeys = fields.map(f => f.pdfLabel || f.label);
-            const prompt = `Extract the following exact fields from this PDF page text. Return ONLY a valid JSON object with these exact keys: ${JSON.stringify(schemaKeys)}. If a field is missing, return "".\n\nPDF PAGE TEXT:\n${page.text}`;
+            const prompt = `Extract the following fields from this PDF page text into a flat JSON object with keys { ${fieldDescriptions} }. Return ONLY valid JSON with string values (use "" if missing).\n\nPage Text:\n${pageObj.text}`;
 
             const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
                 method: 'POST',
@@ -1074,268 +1007,427 @@
             if (!res.ok) {
                 throw new Error(`Gemini API HTTP ${res.status}`);
             }
-
-            const payload = await res.json();
-            const rawJsonText = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-            const parsedObj = JSON.parse(rawJsonText);
-
-            const rowData = {};
-            for (const f of fields) {
-                const k = f.pdfLabel || f.label;
-                rowData[f.id] = parsedObj[k] !== undefined && parsedObj[k] !== null ? String(parsedObj[k]).trim() : '';
-            }
-            return rowData;
+            const json = await res.json();
+            const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+            return JSON.parse(rawText);
         }
 
         /**
-         * Run Extraction Across Filtered Pages & Sort Chronologically
+         * Parse common date formats (DD/MM/YYYY, YYYY-MM-DD, DD-MMM-YYYY, Month DD, YYYY) into Date object
+         */
+        function parseFlexibleDate(str) {
+            if (!str) return null;
+            const clean = String(str).trim();
+
+            // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
+            const dmy = clean.match(/\b(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})\b/);
+            if (dmy) {
+                const day = parseInt(dmy[1], 10);
+                const month = parseInt(dmy[2], 10) - 1;
+                const year = parseInt(dmy[3], 10);
+                const d = new Date(year, month, day);
+                if (!isNaN(d.getTime())) return d;
+            }
+
+            // YYYY-MM-DD or YYYY/MM/DD
+            const ymd = clean.match(/\b(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})\b/);
+            if (ymd) {
+                const d = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10));
+                if (!isNaN(d.getTime())) return d;
+            }
+
+            // Textual months e.g. 14 Aug 2027 or August 14, 2027
+            const parsed = Date.parse(clean);
+            if (!isNaN(parsed)) {
+                return new Date(parsed);
+            }
+            return null;
+        }
+
+        /**
+         * Detect chronological timestamp for a row from date fields or page text
+         */
+        function detectRowTimestamp(rowData, pageText = '') {
+            for (const f of state.fields) {
+                if (f.type === 'date' || /date|renewal|effective|expiry/i.test(f.label)) {
+                    const d = parseFlexibleDate(rowData[f.id]);
+                    if (d) return d.getTime();
+                }
+            }
+            for (const f of state.fields) {
+                const d = parseFlexibleDate(rowData[f.id]);
+                if (d) return d.getTime();
+            }
+            if (pageText) {
+                const dateMatch = pageText.match(/(?:Renewal|Effective|Expiry)?\s*Date\s*:?\s*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/i);
+                if (dateMatch && dateMatch[1]) {
+                    const d = parseFlexibleDate(dateMatch[1]);
+                    if (d) return d.getTime();
+                }
+            }
+            return null;
+        }
+
+        /**
+         * Compute derived formula columns for a single extracted row:
+         * - Premium Net of Levies = Total Amount Due * 0.9955 (0 decimals, thousand separator)
+         * - Rate Applied = (Premium Net of Levies / Sum Insured/Limit of Liability) * 100 (percentage to 2 decimals)
+         */
+        function computeDerivedFormulaColumns(rowData, pageText = '') {
+            const totalDueField = state.fields.find(f =>
+                /total\s*amount\s*due/i.test(f.label) || /total\s*amount\s*due/i.test(f.pdfLabel || '')
+            );
+            const sumInsuredField = state.fields.find(f =>
+                /sum\s*insured|limit\s*of\s*liability/i.test(f.label) || /sum\s*insured|limit\s*of\s*liability/i.test(f.pdfLabel || '')
+            );
+            const netPremField = state.fields.find(f =>
+                f.position === 'formula_net_premium' ||
+                /premium\s*net\s*of\s*levies/i.test(f.label) ||
+                /premium\s*net\s*of\s*levies/i.test(f.pdfLabel || '')
+            );
+            const rateAppliedField = state.fields.find(f =>
+                f.position === 'formula_rate_applied' ||
+                /rate\s*applied/i.test(f.label) ||
+                /rate\s*applied/i.test(f.pdfLabel || '')
+            );
+
+            // Resolve Total Amount Due (from configured column or fallback scan on page text)
+            let totalDueNum = totalDueField ? parseNumericValue(rowData[totalDueField.id]) : NaN;
+            if (isNaN(totalDueNum) && pageText) {
+                const m = pageText.match(/Total\s*Amount\s*Due\s*:?\s*(?:[A-Z]{2,4}\s*)?([0-9,]+(?:\.[0-9]+)?)/i);
+                if (m && m[1]) totalDueNum = parseNumericValue(m[1]);
+            }
+
+            // 1. Compute Premium Net of Levies = Total Amount Due * 0.9955 (0 decimals + thousand separator)
+            let netPremNum = NaN;
+            if (!isNaN(totalDueNum)) {
+                netPremNum = totalDueNum * 0.9955;
+                if (netPremField) {
+                    rowData[netPremField.id] = Math.round(netPremNum).toLocaleString('en-US', {
+                        minimumFractionDigits: 0,
+                        maximumFractionDigits: 0
+                    });
+                }
+            } else if (netPremField) {
+                netPremNum = parseNumericValue(rowData[netPremField.id]);
+            }
+
+            // 2. Compute Rate Applied = (Premium Net of Levies / Sum Insured/Limit of Liability) as % to 2 decimals
+            if (rateAppliedField) {
+                const sumInsuredNum = sumInsuredField ? parseNumericValue(rowData[sumInsuredField.id]) : NaN;
+                const effectiveNetPrem = !isNaN(netPremNum) ? netPremNum : (netPremField ? parseNumericValue(rowData[netPremField.id]) : NaN);
+
+                if (!isNaN(effectiveNetPrem) && !isNaN(sumInsuredNum) && sumInsuredNum !== 0) {
+                    const ratePct = (effectiveNetPrem / sumInsuredNum) * 100;
+                    rowData[rateAppliedField.id] = `${ratePct.toFixed(2)}%`;
+                } else {
+                    rowData[rateAppliedField.id] = '';
+                }
+            }
+        }
+
+        /**
+         * Main Extraction Workflow
          */
         async function runExtraction() {
-            if (!state.pages || state.pages.length === 0) {
-                showToast('Please upload a multi-page PDF or load the sample PDF first.', 'warning');
+            if (!state.pages.length) {
+                showToast('Please upload a PDF document or click "Load Sample Multi-Page PDF" first.', 'warning');
                 return;
             }
-            if (state.fields.length === 0) {
-                showToast('Please configure at least one PDF label column.', 'warning');
+            if (!state.fields.length) {
+                showToast('Please configure at least one column header before extracting.', 'warning');
                 return;
             }
 
-            const targetPages = getFilteredTargetPages();
-            if (targetPages.length === 0) {
-                showToast('No pages matched your Odd/Even, Range, or Keyword filters.', 'warning');
+            const targetPages = getTargetPages();
+            if (!targetPages.length) {
+                showToast('No pages matched your Target Pages filter criteria.', 'warning');
                 return;
             }
 
             const mode = els.extractionModeSelect.value;
             const apiKey = els.geminiApiKey.value.trim();
             if (mode === 'ai' && !apiKey) {
-                showToast('Enter your Gemini API key or switch to Smart Label-Value Rules.', 'warning');
+                showToast('Please enter your Gemini API key or switch to Smart Label-Value Rules.', 'warning');
                 return;
             }
 
             els.btnExtract.disabled = true;
-            els.btnExtract.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>Extracting ${targetPages.length} Pages...</span>`;
+            els.btnExtract.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Extracting ${targetPages.length} Pages...</span>`;
 
             try {
-                const dateField = state.fields.find(f => f.type === 'date') || state.fields[0];
                 const rows = [];
-
-                for (const page of targetPages) {
+                for (const pageObj of targetPages) {
                     let rowData = {};
                     if (mode === 'ai') {
-                        rowData = await extractPageWithGemini(page, state.fields, apiKey);
+                        rowData = await extractPageWithGemini(pageObj, apiKey);
                     } else {
                         for (const field of state.fields) {
-                            rowData[field.id] = extractFieldFromPageRule(page, field);
+                            if (field.position === 'formula_net_premium' || field.position === 'formula_rate_applied') {
+                                rowData[field.id] = '';
+                            } else {
+                                rowData[field.id] = extractFieldFromPageRule(pageObj, field);
+                            }
                         }
                     }
 
-                    const dateRaw = dateField ? rowData[dateField.id] : '';
-                    const parsedTimestamp = parseFlexibleDate(dateRaw);
+                    // Calculate derived formula columns (Premium Net of Levies & Rate Applied)
+                    computeDerivedFormulaColumns(rowData, pageObj.text);
 
+                    const timestamp = detectRowTimestamp(rowData, pageObj.text);
                     rows.push({
-                        pageNumber: page.pageNumber,
-                        parsedTimestamp,
+                        pageNumber: pageObj.pageNumber,
+                        timestamp,
                         data: rowData
                     });
                 }
 
+                // Sort rows chronologically
+                const sortOrder = els.sortOrderSelect.value;
+                rows.sort((a, b) => {
+                    if (sortOrder === 'page') return a.pageNumber - b.pageNumber;
+                    const tA = a.timestamp !== null ? a.timestamp : (sortOrder === 'asc' ? Number.MAX_SAFE_INTEGER : Number.MIN_SAFE_INTEGER);
+                    const tB = b.timestamp !== null ? b.timestamp : (sortOrder === 'asc' ? Number.MAX_SAFE_INTEGER : Number.MIN_SAFE_INTEGER);
+                    if (tA === tB) return a.pageNumber - b.pageNumber;
+                    return sortOrder === 'asc' ? tA - tB : tB - tA;
+                });
+
                 state.extractedRows = rows;
-                sortExtractedRows();
                 renderResultsTable();
-                showToast(`Extracted ${rows.length} chronological record${rows.length === 1 ? '' : 's'}.`, 'success');
+                showToast(`Extracted ${rows.length} chronological record${rows.length === 1 ? '' : 's'} from ${state.fileName}.`, 'success');
             } catch (err) {
-                console.error('Extraction failed:', err);
-                showToast(`Extraction error: ${err.message}`, 'error');
+                console.error(err);
+                showToast(`Extraction failed: ${err.message}`, 'error');
             } finally {
                 els.btnExtract.disabled = false;
-                els.btnExtract.innerHTML = `<i class="fa-solid fa-bolt"></i><span>Extract Chronological Table</span>`;
+                els.btnExtract.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>Extract Chronological Table</span>`;
             }
         }
 
-        function sortExtractedRows() {
-            const order = els.sortOrderSelect.value;
-            if (order === 'page') {
-                state.extractedRows.sort((a, b) => a.pageNumber - b.pageNumber);
-                return;
-            }
-            state.extractedRows.sort((a, b) => {
-                const tA = a.parsedTimestamp;
-                const tB = b.parsedTimestamp;
-                if (tA === null && tB === null) return a.pageNumber - b.pageNumber;
-                if (tA === null) return 1;
-                if (tB === null) return -1;
-                return order === 'asc' ? tA - tB : tB - tA;
+        /**
+         * Get filtered rows based on search query
+         */
+        function getFilteredRows() {
+            const q = state.searchQuery.trim().toLowerCase();
+            if (!q) return state.extractedRows;
+            return state.extractedRows.filter(row => {
+                if (`page ${row.pageNumber}`.includes(q) || String(row.pageNumber) === q) return true;
+                return state.fields.some(f => String(row.data[f.id] || '').toLowerCase().includes(q));
             });
         }
 
         /**
-         * Render Interactive Chronological Table
+         * Render Extracted Chronological Results Table
          */
         function renderResultsTable() {
-            const headersHtml = `
-                <th class="py-3 px-4 w-20 whitespace-nowrap">PDF Page</th>
-                ${state.fields.map(field => `
-                    <th class="py-3 px-4 whitespace-nowrap">
-                        <div class="flex items-center gap-1.5">
-                            <input type="text" data-action="table-edit-heading" data-id="${field.id}" value="${escapeHtml(field.label)}" title="Click to edit column heading" class="bg-transparent hover:bg-white focus:bg-white px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-indigo-500 focus:outline-none text-xs font-semibold text-slate-700 uppercase tracking-wider w-36">
-                        </div>
+            // Render table headers using current configured column headings
+            const headerCells = [
+                `<th class="py-3 px-4 w-24 whitespace-nowrap">PDF Page</th>`,
+                ...state.fields.map(f => `
+                    <th class="py-3 px-4 min-w-[150px]">
+                        <input type="text" data-action="table-edit-heading" data-id="${f.id}" value="${escapeHtml(f.label)}" title="Click to rename column heading" class="w-full bg-transparent hover:bg-slate-200/70 focus:bg-white text-xs font-semibold text-slate-700 uppercase tracking-wider px-1.5 py-1 rounded-md border border-transparent focus:border-indigo-400 focus:outline-none">
                     </th>
-                `).join('')}
-            `;
-            els.resultsTableHead.innerHTML = headersHtml;
+                `)
+            ];
+            els.resultsTableHead.innerHTML = headerCells.join('');
 
-            const query = state.searchQuery.trim().toLowerCase();
-            const visibleRows = state.extractedRows.filter(row => {
-                if (!query) return true;
-                if (`page ${row.pageNumber}`.includes(query)) return true;
-                return state.fields.some(f => (row.data[f.id] || '').toLowerCase().includes(query));
-            });
+            const filteredRows = getFilteredRows();
+            els.rowCountBadge.textContent = `${filteredRows.length} row${filteredRows.length === 1 ? '' : 's'}`;
 
-            els.rowCountBadge.textContent = `${visibleRows.length} row${visibleRows.length === 1 ? '' : 's'}`;
-
-            if (visibleRows.length === 0) {
+            if (filteredRows.length === 0) {
                 els.resultsTableBody.innerHTML = `
                     <tr>
-                        <td colspan="${state.fields.length + 1}" class="py-14 px-4 text-center text-xs text-slate-500">
-                            ${state.extractedRows.length === 0
-                                ? 'No extracted data yet. Upload a PDF (or load the sample PDF) and click <strong>Extract Chronological Table</strong>.'
-                                : 'No rows match your current search filter.'}
+                        <td colspan="${state.fields.length + 1}" class="py-16 px-4 text-center">
+                            <div class="max-w-md mx-auto space-y-3">
+                                <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
+                                    <i class="fa-solid fa-table-list text-xl"></i>
+                                </div>
+                                <h3 class="text-sm font-semibold text-slate-800">${state.extractedRows.length ? 'No Matching Rows Found' : 'No Extracted Data Yet'}</h3>
+                                <p class="text-xs text-slate-500 leading-relaxed">
+                                    ${state.extractedRows.length ? 'Try clearing your row search filter above.' : 'Upload a multi-page PDF document (or click <strong>Load Sample Multi-Page PDF</strong> in the top bar) to extract fields into chronological rows.'}
+                                </p>
+                            </div>
                         </td>
                     </tr>
                 `;
                 return;
             }
 
-            els.resultsSubtitle.textContent = `Showing ${visibleRows.length} row${visibleRows.length === 1 ? '' : 's'} from "${state.fileName || 'Document'}" (${els.sortOrderSelect.options[els.sortOrderSelect.selectedIndex].text}). Click any cell or header to edit.`;
+            els.resultsSubtitle.textContent = `Showing ${filteredRows.length} extracted record${filteredRows.length === 1 ? '' : 's'} from "${state.fileName}" (${els.sortOrderSelect.options[els.sortOrderSelect.selectedIndex].text}). Click any cell to edit inline.`;
 
-            els.resultsTableBody.innerHTML = visibleRows.map((row) => {
+            els.resultsTableBody.innerHTML = filteredRows.map(row => {
                 const actualRowIdx = state.extractedRows.indexOf(row);
+                const cells = state.fields.map(f => {
+                    const val = row.data[f.id] || '';
+                    return `
+                        <td contenteditable="true" data-action="edit-cell" data-row-idx="${actualRowIdx}" data-field-id="${f.id}" class="py-3 px-4 text-xs sm:text-sm text-slate-800 focus:bg-indigo-50/60 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500 whitespace-pre-wrap">${escapeHtml(val)}</td>
+                    `;
+                }).join('');
+
                 return `
-                    <tr class="hover:bg-indigo-50/30 transition">
-                        <td class="py-2.5 px-4 whitespace-nowrap">
-                            <button type="button" data-action="inspect-page" data-page="${row.pageNumber}" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 text-xs font-semibold transition cursor-pointer" title="Inspect raw PDF text for Page ${row.pageNumber}">
-                                <i class="fa-regular fa-file-lines text-[10px]"></i> Pg ${row.pageNumber}
+                    <tr class="hover:bg-slate-50/90 transition">
+                        <td class="py-3 px-4 whitespace-nowrap">
+                            <button type="button" data-action="inspect-page" data-page="${row.pageNumber}" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition cursor-pointer" title="Inspect raw text from PDF Page ${row.pageNumber}">
+                                <i class="fa-regular fa-file-lines"></i> Pg ${row.pageNumber}
                             </button>
                         </td>
-                        ${state.fields.map(field => {
-                            const val = row.data[field.id] || '';
-                            const isEmpty = !val;
-                            return `
-                                <td class="py-2 px-4">
-                                    <div contenteditable="true" data-action="edit-cell" data-row-idx="${actualRowIdx}" data-field-id="${field.id}" class="min-w-[110px] px-2 py-1 rounded-lg border border-transparent hover:border-slate-300 focus:border-indigo-500 focus:bg-white focus:outline-none text-xs sm:text-sm ${isEmpty ? 'text-slate-400 italic bg-amber-50/40' : 'text-slate-800'}">${escapeHtml(val)}</div>
-                                </td>
-                            `;
-                        }).join('')}
+                        ${cells}
                     </tr>
                 `;
             }).join('');
         }
 
         /**
-         * Export & Clipboard Helpers
+         * Build 2D matrix for Clipboard & Excel Exports
          */
-        function getExportMatrix(includePageCol = true) {
-            const headers = includePageCol
-                ? ['PDF Page', ...state.fields.map(f => f.label)]
-                : state.fields.map(f => f.label);
-
-            const rows = state.extractedRows.map(row => {
-                const vals = state.fields.map(f => row.data[f.id] || '');
-                return includePageCol ? [`Page ${row.pageNumber}`, ...vals] : vals;
-            });
-
-            return { headers, rows };
+        function getExportMatrix(includePageCol = true, rowsSubset = getFilteredRows()) {
+            const headers = [
+                ...(includePageCol ? ['PDF Page'] : []),
+                ...state.fields.map(f => f.label)
+            ];
+            const dataRows = rowsSubset.map(row => [
+                ...(includePageCol ? [`Page ${row.pageNumber}`] : []),
+                ...state.fields.map(f => row.data[f.id] || '')
+            ]);
+            return [headers, ...dataRows];
         }
 
-        function exportToExcel() {
-            if (state.extractedRows.length === 0) {
-                showToast('Extract data first before downloading an Excel workbook.', 'warning');
-                return;
+        /**
+         * Copy text to clipboard safely inside sandboxed iframes
+         */
+        function copyTextToClipboard(text, successMsg) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast(successMsg, 'success');
+            } catch (e) {
+                showToast('Unable to copy to clipboard.', 'error');
+            } finally {
+                document.body.removeChild(ta);
             }
-            if (typeof XLSX === 'undefined') {
-                showToast('Excel export library (SheetJS) is still loading.', 'warning');
-                return;
-            }
-
-            const includePage = els.chkExcelIncludePage.checked;
-            const { headers, rows } = getExportMatrix(includePage);
-            const aoa = [headers, ...rows];
-
-            const worksheet = XLSX.utils.aoa_to_sheet(aoa);
-            worksheet['!cols'] = headers.map((h, colIdx) => {
-                let maxLen = String(h).length;
-                for (const r of rows) {
-                    const cellLen = String(r[colIdx] || '').length;
-                    if (cellLen > maxLen) maxLen = cellLen;
-                }
-                return { wch: Math.min(Math.max(maxLen + 4, 12), 48) };
-            });
-
-            const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, 'Chronological Data');
-            const baseName = (state.fileName || 'Extracted_PDF_Data').replace(/\.pdf$/i, '');
-            XLSX.writeFile(workbook, `${baseName}_Chronological.xlsx`);
-            showToast('Downloaded Excel (.xlsx) workbook.', 'success');
         }
 
         function copyTableTsv() {
-            if (state.extractedRows.length === 0) {
-                showToast('No extracted rows to copy.', 'warning');
-                return;
-            }
-            const { headers, rows } = getExportMatrix(true);
-            const tsv = [headers.join('\t'), ...rows.map(r => r.join('\t'))].join('\n');
-            navigator.clipboard.writeText(tsv).then(() => {
-                showToast('Copied table to clipboard (ready to paste into Excel/Sheets/Docs).', 'success');
-            });
+            const rows = getFilteredRows();
+            if (!rows.length) return showToast('No rows available to copy.', 'warning');
+            const matrix = getExportMatrix(true, rows);
+            const tsv = matrix.map(r => r.map(c => String(c).replace(/\t|\n/g, ' ')).join('\t')).join('\n');
+            copyTextToClipboard(tsv, 'Copied formatted table to clipboard (ready to paste into Excel/Docs).');
         }
 
         function copyTableMarkdown() {
-            if (state.extractedRows.length === 0) {
-                showToast('No extracted rows to copy.', 'warning');
-                return;
-            }
-            const { headers, rows } = getExportMatrix(true);
-            const headerLine = `| ${headers.join(' | ')} |`;
-            const sepLine = `| ${headers.map(() => '---').join(' | ')} |`;
-            const bodyLines = rows.map(r => `| ${r.map(c => String(c).replace(/\|/g, '\\|')).join(' | ')} |`);
-            navigator.clipboard.writeText([headerLine, sepLine, ...bodyLines].join('\n')).then(() => {
-                showToast('Copied Markdown table to clipboard.', 'success');
-            });
+            const rows = getFilteredRows();
+            if (!rows.length) return showToast('No rows available to copy.', 'warning');
+            const matrix = getExportMatrix(true, rows);
+            const headerLine = '| ' + matrix[0].join(' | ') + ' |';
+            const sepLine = '| ' + matrix[0].map(() => '---').join(' | ') + ' |';
+            const bodyLines = matrix.slice(1).map(r => '| ' + r.map(c => String(c).replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ') + ' |');
+            copyTextToClipboard([headerLine, sepLine, ...bodyLines].join('\n'), 'Copied Markdown table to clipboard.');
         }
 
         function downloadJson() {
-            if (state.extractedRows.length === 0) {
-                showToast('No extracted rows to export.', 'warning');
-                return;
-            }
-            const records = state.extractedRows.map(row => {
-                const obj = { pdfPage: row.pageNumber };
-                for (const f of state.fields) {
-                    obj[f.label] = row.data[f.id] || '';
-                }
+            const rows = getFilteredRows();
+            if (!rows.length) return showToast('No rows available to export.', 'warning');
+            const payload = rows.map(r => {
+                const obj = { pdfPage: r.pageNumber };
+                state.fields.forEach(f => {
+                    obj[f.label] = r.data[f.id] || '';
+                });
                 return obj;
             });
-            const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' });
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `${(state.fileName || 'extracted_data').replace(/\.pdf$/i, '')}.json`;
+            a.download = `${(state.fileName || 'extracted_data').replace(/\.pdf$/i, '')}_chronological.json`;
             a.click();
             URL.revokeObjectURL(url);
             showToast('Downloaded JSON export.', 'success');
         }
 
         /**
-         * Generate Sample Multi-Page Insurance Policy PDF for Instant Testing
+         * Build Worksheet with auto-fitted column widths
          */
-        async function generateAndLoadSamplePdf() {
-            if (!window.jspdf || !window.jspdf.jsPDF) {
-                showToast('Sample PDF generator is still loading.', 'warning');
-                return;
+        function buildAutoSizedSheet(matrix) {
+            const ws = XLSX.utils.aoa_to_sheet(matrix);
+            const colWidths = matrix[0].map((_, colIdx) => {
+                let maxLen = 12;
+                for (const row of matrix) {
+                    const cellLen = String(row[colIdx] || '').length;
+                    if (cellLen + 4 > maxLen) maxLen = Math.min(cellLen + 4, 55);
+                }
+                return { wch: maxLen };
+            });
+            ws['!cols'] = colWidths;
+            return ws;
+        }
+
+        /**
+         * Download Excel (.xlsx) workbook, dividing into monthly sheets when dates span multiple months
+         */
+        function exportToExcel() {
+            const rows = getFilteredRows();
+            if (!rows.length) return showToast('No extracted rows available to export to Excel.', 'warning');
+            if (typeof XLSX === 'undefined') return showToast('Excel export library failed to load.', 'error');
+
+            const includePageCol = els.chkExcelIncludePage.checked;
+            const splitMonths = els.chkExcelSplitMonths.checked;
+            const wb = XLSX.utils.book_new();
+
+            const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            const monthGroups = new Map();
+
+            rows.forEach(row => {
+                let key = 'Undated';
+                let sortKey = Number.MAX_SAFE_INTEGER;
+                if (row.timestamp !== null && !isNaN(row.timestamp)) {
+                    const d = new Date(row.timestamp);
+                    key = `${monthNames[d.getMonth()]} ${d.getFullYear()}`;
+                    sortKey = d.getFullYear() * 100 + d.getMonth();
+                }
+                if (!monthGroups.has(key)) {
+                    monthGroups.set(key, { sortKey, rows: [] });
+                }
+                monthGroups.get(key).rows.push(row);
+            });
+
+            const sortedMonthEntries = Array.from(monthGroups.entries()).sort((a, b) => a[1].sortKey - b[1].sortKey);
+
+            if (splitMonths && sortedMonthEntries.length > 1) {
+                for (const [sheetName, group] of sortedMonthEntries) {
+                    const safeSheetName = sheetName.replace(/[\\/?*\[\]:]/g, '').slice(0, 31);
+                    const ws = buildAutoSizedSheet(getExportMatrix(includePageCol, group.rows));
+                    XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+                }
+                const allWs = buildAutoSizedSheet(getExportMatrix(includePageCol, rows));
+                XLSX.utils.book_append_sheet(wb, allWs, 'All Months');
+                showToast(`Downloaded Excel workbook with ${sortedMonthEntries.length} monthly sheets + All Months summary.`, 'success');
+            } else {
+                const singleSheetName = sortedMonthEntries.length === 1 && sortedMonthEntries[0][0] !== 'Undated'
+                    ? sortedMonthEntries[0][0]
+                    : 'Extracted Records';
+                const ws = buildAutoSizedSheet(getExportMatrix(includePageCol, rows));
+                XLSX.utils.book_append_sheet(wb, ws, singleSheetName);
+                showToast('Downloaded Excel (.xlsx) workbook.', 'success');
             }
 
+            const outName = `${(state.fileName || 'DocuChronicle_Export').replace(/\.pdf$/i, '')}_Chronological.xlsx`;
+            XLSX.writeFile(wb, outName);
+        }
+
+        /**
+         * Generate and load an in-browser 5-page sample insurance renewal PDF
+         */
+        async function generateAndLoadSamplePdf() {
+            if (typeof window.jspdf === 'undefined') {
+                showToast('Sample PDF generator failed to load.', 'error');
+                return;
+            }
             const { jsPDF } = window.jspdf;
             const doc = new jsPDF({ unit: 'pt', format: 'a4' });
 
@@ -1343,41 +1435,56 @@
                 {
                     date: '14/08/2027',
                     policy: 'POL-KE-2027-8841',
+                    product: 'MOTOR PRIVATE COMPREHENSIVE',
+                    coverType: 'COMPREHENSIVE',
                     insured: 'JOHN DOE',
                     agency: 'APEX RISK BROKERS LTD',
                     sumInsured: '0.00\nKES 3,450,000.00',
+                    totalAmountDue: 'KES 128,450.00',
                     riskId: 'KEA 001A'
                 },
                 {
                     date: '03/02/2027',
                     policy: 'POL-KE-2027-1029',
+                    product: 'MOTOR COMMERCIAL GENERAL CARTAGE',
+                    coverType: 'COMPREHENSIVE',
                     insured: 'SAVANNAH LOGISTICS LTD',
                     agency: 'HORIZON INSURANCE AGENCY',
                     sumInsured: 'KES 12,800,000.00',
+                    totalAmountDue: 'KES 512,300.00',
                     riskId: 'KDG 492Z'
                 },
                 {
                     date: '22/11/2027',
                     policy: 'POL-KE-2027-9310',
+                    product: 'DOMESTIC PACKAGE',
+                    coverType: 'ALL RISKS & BUILDING',
                     insured: 'MARY WANJIKU KAMAU',
                     agency: 'PRIME SHIELD CONSULTANTS',
                     sumInsured: 'KES 2,150,000.00',
+                    totalAmountDue: 'KES 18,900.00',
                     riskId: 'KCA 718M'
                 },
                 {
                     date: '14/08/2027',
                     policy: 'POL-KE-2027-8841',
+                    product: 'MOTOR PRIVATE COMPREHENSIVE',
+                    coverType: 'COMPREHENSIVE',
                     insured: 'JOHN DOE',
                     agency: 'APEX RISK BROKERS LTD',
                     sumInsured: 'KES 3,450,000.00',
+                    totalAmountDue: 'KES 128,450.00',
                     riskId: 'KEA 001A'
                 },
                 {
                     date: '19/05/2027',
                     policy: 'POL-KE-2027-5520',
+                    product: 'FIRE & PERILS INDUSTRIAL',
+                    coverType: 'MATERIAL DAMAGE',
                     insured: 'TAITA HILLS ECO LODGE',
                     agency: 'COASTAL COVER BROKERS',
                     sumInsured: 'KES 48,500,000.00',
+                    totalAmountDue: 'KES 245,000.00',
                     riskId: 'KDB 904X'
                 }
             ];
@@ -1398,53 +1505,52 @@
 
                 // Same-line fields
                 doc.setFont('helvetica', 'bold');
-                doc.text('Policy Number:', 50, 115);
+                doc.text('POLICY NO.:', 50, 115);
                 doc.setFont('helvetica', 'normal');
                 doc.text(item.policy, 145, 115);
 
                 doc.setFont('helvetica', 'bold');
-                doc.text('Effective Date:', 330, 115);
+                doc.text('Renewal Date:', 330, 115);
                 doc.setFont('helvetica', 'normal');
                 doc.text(item.date, 420, 115);
 
                 doc.setFont('helvetica', 'bold');
-                doc.text('Risk ID / Reg No:', 50, 140);
+                doc.text('PRODUCT:', 50, 138);
                 doc.setFont('helvetica', 'normal');
-                doc.text(item.riskId, 145, 140);
-
-                // Line-below fields (Insured, Agency, Sum Insured)
-                doc.setFont('helvetica', 'bold');
-                doc.text('Insured', 50, 185);
-                doc.setFont('helvetica', 'normal');
-                doc.text(item.insured, 50, 202);
+                doc.text(item.product, 145, 138);
 
                 doc.setFont('helvetica', 'bold');
-                doc.text('Agency', 50, 240);
+                doc.text('Risk Id:', 330, 138);
                 doc.setFont('helvetica', 'normal');
-                doc.text(item.agency, 50, 257);
+                doc.text(item.riskId, 420, 138);
 
                 doc.setFont('helvetica', 'bold');
-                doc.text('Sum Insured', 50, 295);
+                doc.text('Cover Type:', 50, 160);
+                doc.setFont('helvetica', 'normal');
+                doc.text(item.coverType, 145, 160);
+
+                doc.setFont('helvetica', 'bold');
+                doc.text('Total Amount Due:', 330, 160);
+                doc.setFont('helvetica', 'normal');
+                doc.text(item.totalAmountDue, 435, 160);
+                doc.text(item.agency, 50, 267);
+
+                doc.setFont('helvetica', 'bold');
+                doc.text('Sum Insured/Limit of Liability', 50, 302);
                 doc.setFont('helvetica', 'normal');
                 const sumLines = item.sumInsured.split('\n');
                 sumLines.forEach((sl, sIdx) => {
-                    doc.text(sl, 50, 312 + (sIdx * 16));
+                    doc.text(sl, 50, 319 + (sIdx * 16));
                 });
             });
 
-            // Maintain current configured columns as default column headers unless the user decides to edit
             if (state.fields.length === 0) {
-                state.fields = loadPersistedConfiguredColumns();
+                state.fields = getDefaultConfiguredColumns();
             }
             renderFieldsList();
 
-            els.pageParityFilter.value = 'all';
-            els.pageRangeInput.value = '';
-            els.requiredKeywordInput.value = 'POLICY SCHEDULE';
-            els.sortOrderSelect.value = 'asc';
-
             const arrayBuffer = doc.output('arraybuffer');
-            await parsePdfArrayBuffer(arrayBuffer, 'Sample_MultiPage_Policy_Schedules.pdf');
+            await parsePdfArrayBuffer(arrayBuffer, 'Sample_Renewal_Schedule_2027.pdf');
             await runExtraction();
         }
 
@@ -1453,155 +1559,189 @@
          */
         function populateSplitColumnSelectors() {
             const optionsHtml = [
-                `<option value="">-- Auto-detect from page text --</option>`,
+                `<option value="__auto__">Auto-detect from PDF text</option>`,
                 ...state.fields.map(f => `<option value="${f.id}">${escapeHtml(f.label)}</option>`)
             ].join('');
 
-            els.mapInsuredField.innerHTML = optionsHtml;
-            els.mapPolicyField.innerHTML = optionsHtml;
-            els.mapRenewalField.innerHTML = optionsHtml;
-            els.mapRiskField.innerHTML = optionsHtml;
+            [els.mapInsuredField, els.mapPolicyField, els.mapRenewalField, els.mapRiskField].forEach(sel => {
+                sel.innerHTML = optionsHtml;
+            });
 
             const findFieldId = (regex) => {
                 const match = state.fields.find(f => regex.test(f.label) || regex.test(f.pdfLabel || ''));
-                return match ? match.id : '';
+                return match ? match.id : '__auto__';
             };
 
             els.mapInsuredField.value = findFieldId(/insured/i);
             els.mapPolicyField.value = findFieldId(/policy/i);
             els.mapRenewalField.value = findFieldId(/renewal|effective|date/i);
-            els.mapRiskField.value = findFieldId(/risk|reg|registration|vehicle/i);
+            els.mapRiskField.value = findFieldId(/risk|reg|vehicle/i);
         }
 
-        function sanitizeFileName(name) {
-            return name.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
-        }
-
-        function extractYearFromDateText(dateStr, pageText) {
-            const match = String(dateStr || '').match(/\b(20\d{2})\b/);
-            if (match) return match[1];
-            const pageMatch = String(pageText || '').match(/Renewal\s*Date[^\d]*(20\d{2})/i) || String(pageText || '').match(/\b(20\d{2})\b/);
-            return pageMatch ? pageMatch[1] : String(new Date().getFullYear());
-        }
-
-        function extractRiskIdFallback(pageText) {
-            // Match Kenyan vehicle registration patterns (e.g., KEA 001A) or Risk ID labels
-            const labelMatch = pageText.match(/(?:Risk\s*ID|Reg(?:istration)?\s*No\.?)\s*[:\-]?\s*([A-Z0-9 -]{4,18})/i);
-            if (labelMatch) return labelMatch[1].trim();
-            const plateMatch = pageText.match(/\b(K[A-Z]{2}\s?\d{3}[A-Z])\b/i);
-            return plateMatch ? plateMatch[1].toUpperCase() : 'RISK-ID';
+        function sanitizeFileNamePart(str) {
+            return (str || '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
         }
 
         function buildSplitDocumentsList() {
-            if (state.extractedRows.length === 0) {
-                state.splitDocuments = [];
-                renderDrivePreviewTable();
-                return;
-            }
+            const groups = new Map();
+            const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-            const insuredColId = els.mapInsuredField.value;
-            const policyColId = els.mapPolicyField.value;
-            const renewalColId = els.mapRenewalField.value;
-            const riskColId = els.mapRiskField.value;
-
-            const groupsMap = new Map();
+            const insuredFieldId = els.mapInsuredField.value;
+            const policyFieldId = els.mapPolicyField.value;
+            const renewalFieldId = els.mapRenewalField.value;
+            const riskFieldId = els.mapRiskField.value;
 
             for (const row of state.extractedRows) {
                 const pageObj = state.pages.find(p => p.pageNumber === row.pageNumber);
                 const pageText = pageObj ? pageObj.text : '';
 
-                const insured = (insuredColId ? row.data[insuredColId] : '') || 'UNKNOWN INSURED';
-                const policy = (policyColId ? row.data[policyColId] : '') || `PAGE-${row.pageNumber}`;
-                const renewalRaw = (renewalColId ? row.data[renewalColId] : '') || '';
-                const riskRaw = (riskColId ? row.data[riskColId] : '') || extractRiskIdFallback(pageText);
+                const insuredVal = (insuredFieldId !== '__auto__' ? row.data[insuredFieldId] : '') || 'UNKNOWN INSURED';
+                const policyVal = (policyFieldId !== '__auto__' ? row.data[policyFieldId] : '') || `PAGE-${row.pageNumber}`;
 
-                const uniqueKey = `${insured.toUpperCase().trim()}__${policy.toUpperCase().trim()}`;
+                let renewalRaw = renewalFieldId !== '__auto__' ? (row.data[renewalFieldId] || '') : '';
+                if (!renewalRaw && pageText) {
+                    const m = pageText.match(/(?:Renewal|Effective|Expiry)\s*Date\s*:?\s*([^\n]+)/i);
+                    if (m) renewalRaw = m[1].trim();
+                }
 
-                if (!groupsMap.has(uniqueKey)) {
-                    const year = extractYearFromDateText(renewalRaw, pageText);
-                    const fileName = sanitizeFileName(`${year} Renewal Notice-${riskRaw} ${insured}`) + '.pdf';
+                let yearStr = String(new Date().getFullYear());
+                let monthFolder = 'Undated';
+                const parsedRenewal = parseFlexibleDate(renewalRaw);
+                if (parsedRenewal) {
+                    yearStr = String(parsedRenewal.getFullYear());
+                    monthFolder = `${monthNames[parsedRenewal.getMonth()]} ${parsedRenewal.getFullYear()}`;
+                } else if (row.timestamp !== null) {
+                    const dt = new Date(row.timestamp);
+                    yearStr = String(dt.getFullYear());
+                    monthFolder = `${monthNames[dt.getMonth()]} ${dt.getFullYear()}`;
+                } else {
+                    const yrMatch = pageText.match(/\b(20\d{2})\b/);
+                    if (yrMatch) yearStr = yrMatch[1];
+                }
 
-                    groupsMap.set(uniqueKey, {
-                        key: uniqueKey,
-                        insured: insured.trim(),
-                        policy: policy.trim(),
-                        pageNumbers: [row.pageNumber],
-                        fileName,
+                let riskVal = riskFieldId !== '__auto__' ? (row.data[riskFieldId] || '') : '';
+                if (!riskVal && pageText) {
+                    const rm = pageText.match(/Risk\s*Id\s*:?\s*([^\n]+)/i);
+                    if (rm) riskVal = rm[1].trim();
+                }
+
+                const uniqueKey = `${insuredVal.trim().toUpperCase()}||${policyVal.trim().toUpperCase()}`;
+                if (!groups.has(uniqueKey)) {
+                    const cleanRisk = sanitizeFileNamePart(riskVal);
+                    const cleanInsured = sanitizeFileNamePart(insuredVal).toUpperCase();
+                    const middlePart = cleanRisk ? `${cleanRisk} ${cleanInsured}` : cleanInsured;
+                    const generatedName = `${yearStr} Renewal Notice-${middlePart}.pdf`;
+
+                    groups.set(uniqueKey, {
+                        uniqueKey,
+                        insured: insuredVal.trim(),
+                        policy: policyVal.trim(),
+                        monthFolder: sanitizeFileNamePart(monthFolder) || 'Undated',
+                        pages: [],
+                        fileName: generatedName,
                         status: 'Ready'
                     });
-                } else {
-                    const existing = groupsMap.get(uniqueKey);
-                    if (!existing.pageNumbers.includes(row.pageNumber)) {
-                        existing.pageNumbers.push(row.pageNumber);
-                    }
                 }
+                groups.get(uniqueKey).pages.push(row.pageNumber);
             }
 
-            state.splitDocuments = Array.from(groupsMap.values());
-            renderDrivePreviewTable();
+            state.splitDocuments = Array.from(groups.values());
+            els.driveDocCount.textContent = state.splitDocuments.length;
+            renderSplitDocumentsTable();
         }
 
-        function renderDrivePreviewTable() {
-            els.driveDocCount.textContent = state.splitDocuments.length;
-            if (state.splitDocuments.length === 0) {
-                els.drivePreviewTbody.innerHTML = `<tr><td colspan="4" class="py-8 px-4 text-center text-slate-500">No extracted rows available to split. Extract rows first.</td></tr>`;
+        function renderSplitDocumentsTable() {
+            if (!state.splitDocuments.length) {
+                els.drivePreviewTbody.innerHTML = `
+                    <tr><td colspan="5" class="py-6 px-4 text-center text-slate-500">No documents grouped yet.</td></tr>
+                `;
                 return;
             }
 
-            els.drivePreviewTbody.innerHTML = state.splitDocuments.map((doc, idx) => `
+            els.drivePreviewTbody.innerHTML = state.splitDocuments.map((docItem, idx) => `
                 <tr class="hover:bg-slate-50">
-                    <td class="py-2 px-3 whitespace-nowrap font-medium text-slate-700">Pg ${doc.pageNumbers.join(', ')}</td>
-                    <td class="py-2 px-3 text-slate-600">
-                        <div class="font-semibold text-slate-800">${escapeHtml(doc.insured)}</div>
-                        <div class="text-[11px] text-slate-500">${escapeHtml(doc.policy)}</div>
+                    <td class="py-2.5 px-3 font-medium text-slate-700 whitespace-nowrap">
+                        Pg ${docItem.pages.join(', ')}
                     </td>
-                    <td class="py-2 px-3">
-                        <input type="text" data-action="edit-split-filename" data-idx="${idx}" value="${escapeHtml(doc.fileName)}" class="w-full px-2 py-1 text-xs font-mono rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500">
+                    <td class="py-2.5 px-3 whitespace-nowrap">
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[11px] font-semibold">
+                            <i class="fa-regular fa-folder text-[10px]"></i> ${escapeHtml(docItem.monthFolder)}
+                        </span>
                     </td>
-                    <td class="py-2 px-3 text-right whitespace-nowrap">
-                        <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${doc.status === 'Uploaded' ? 'bg-emerald-50 text-emerald-700' : doc.status.startsWith('Error') ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}">
-                            ${escapeHtml(doc.status)}
+                    <td class="py-2.5 px-3 text-slate-700">
+                        <div class="font-semibold text-slate-900">${escapeHtml(docItem.insured)}</div>
+                        <div class="text-[11px] text-slate-500 font-mono">${escapeHtml(docItem.policy)}</div>
+                    </td>
+                    <td class="py-2.5 px-3">
+                        <input type="text" data-action="edit-split-filename" data-idx="${idx}" value="${escapeHtml(docItem.fileName)}" class="w-full px-2.5 py-1 text-xs font-mono rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500">
+                    </td>
+                    <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                        <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold ${docItem.status === 'Uploaded' ? 'bg-emerald-100 text-emerald-800' : docItem.status.startsWith('Error') ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700'}">
+                            ${escapeHtml(docItem.status)}
                         </span>
                     </td>
                 </tr>
             `).join('');
         }
 
-        async function createSplitPdfBytes(pageNumbers) {
+        async function createSingleSplitPdfBytes(pageNumbers) {
             if (!state.pdfBytes || typeof PDFLib === 'undefined') {
-                throw new Error('Source PDF bytes or pdf-lib not available.');
+                throw new Error('Original PDF bytes or pdf-lib not available.');
             }
             const srcDoc = await PDFLib.PDFDocument.load(state.pdfBytes);
             const newDoc = await PDFLib.PDFDocument.create();
-            const indices = pageNumbers.map(p => p - 1).filter(i => i >= 0 && i < srcDoc.getPageCount());
+            const indices = pageNumbers.map(p => p - 1).filter(idx => idx >= 0 && idx < srcDoc.getPageCount());
             const copiedPages = await newDoc.copyPages(srcDoc, indices);
             copiedPages.forEach(p => newDoc.addPage(p));
             return await newDoc.save();
         }
 
         async function downloadAllSplitPdfsLocally() {
-            if (state.splitDocuments.length === 0) return;
+            if (!state.splitDocuments.length) return;
+            if (typeof JSZip === 'undefined') {
+                showToast('ZIP packaging library failed to load.', 'error');
+                return;
+            }
+
+            els.btnDownloadSplitLocal.disabled = true;
+            els.btnDownloadSplitLocal.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-indigo-600"></i> <span>Creating ZIP Archive...</span>`;
+
             try {
+                const zip = new JSZip();
+                const uniqueFolders = new Set();
+                const allFolder = zip.folder('All Split PDFs');
+
                 for (const docItem of state.splitDocuments) {
-                    const pdfBytes = await createSplitPdfBytes(docItem.pageNumbers);
-                    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = docItem.fileName;
-                    a.click();
-                    URL.revokeObjectURL(url);
+                    const bytes = await createSingleSplitPdfBytes(docItem.pages);
+                    const folderName = sanitizeFileNamePart(docItem.monthFolder) || 'Undated';
+                    const fileName = docItem.fileName.endsWith('.pdf') ? docItem.fileName : `${docItem.fileName}.pdf`;
+
+                    uniqueFolders.add(folderName);
+                    zip.folder(folderName).file(fileName, bytes);
+                    allFolder.file(fileName, bytes);
                 }
-                showToast(`Downloaded ${state.splitDocuments.length} individual PDF(s).`, 'success');
+
+                const zipBlob = await zip.generateAsync({ type: 'blob' });
+                const url = URL.createObjectURL(zipBlob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${(state.fileName || 'Renewal_Notices').replace(/\.pdf$/i, '')}_Split_By_Month.zip`;
+                a.click();
+                URL.revokeObjectURL(url);
+
+                showToast(`Downloaded ZIP with ${uniqueFolders.size} monthly sub-folder(s) plus "All Split PDFs" folder (${state.splitDocuments.length} PDFs).`, 'success');
             } catch (err) {
-                showToast(`Split download failed: ${err.message}`, 'error');
+                showToast(`Failed to create ZIP archive: ${err.message}`, 'error');
+            } finally {
+                els.btnDownloadSplitLocal.disabled = false;
+                els.btnDownloadSplitLocal.innerHTML = `<i class="fa-solid fa-file-zipper text-indigo-600"></i> Download Split PDFs (.zip by Month)`;
             }
         }
 
         function connectGoogleDriveOAuth() {
             const clientId = els.driveClientId.value.trim();
             if (!clientId) {
-                showToast('Paste your Google OAuth Client ID first (or paste an Access Token below).', 'warning');
+                showToast('Please paste your Google OAuth Client ID first (or enter a Bearer token below).', 'warning');
                 return;
             }
             if (!window.google || !google.accounts || !google.accounts.oauth2) {
@@ -1612,64 +1752,18 @@
             const tokenClient = google.accounts.oauth2.initTokenClient({
                 client_id: clientId,
                 scope: 'https://www.googleapis.com/auth/drive.file',
-                callback: (resp) => {
-                    if (resp && resp.access_token) {
-                        state.driveAccessToken = resp.access_token;
-                        els.driveAccessToken.value = resp.access_token;
+                callback: (tokenResponse) => {
+                    if (tokenResponse && tokenResponse.access_token) {
+                        state.driveAccessToken = tokenResponse.access_token;
+                        els.driveAccessToken.value = tokenResponse.access_token;
                         els.driveAuthStatus.textContent = 'Connected';
-                        showToast('Connected to Google Drive!', 'success');
+                        showToast('Connected to Google Drive successfully!', 'success');
                     } else {
-                        showToast('Google authorization did not return an access token.', 'error');
+                        showToast('Google sign-in did not return an access token.', 'error');
                     }
                 }
             });
             tokenClient.requestAccessToken({ prompt: 'consent' });
-        }
-
-        async function uploadSinglePdfToDrive(pdfBytes, fileName, folderId, accessToken) {
-            const metadata = {
-                name: fileName,
-                mimeType: 'application/pdf',
-                parents: folderId ? [folderId] : []
-            };
-
-            const boundary = '-------docuchronicle_multipart_' + Date.now();
-            const delimiter = `\r\n--${boundary}\r\n`;
-            const closeDelim = `\r\n--${boundary}--`;
-
-            const metadataPart = `${delimiter}Content-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}`;
-            const mediaHeader = `${delimiter}Content-Type: application/pdf\r\n\r\n`;
-
-            const enc = new TextEncoder();
-            const bodyParts = [
-                enc.encode(metadataPart),
-                enc.encode(mediaHeader),
-                new Uint8Array(pdfBytes),
-                enc.encode(closeDelim)
-            ];
-
-            const totalLength = bodyParts.reduce((sum, part) => sum + part.byteLength, 0);
-            const multipartBody = new Uint8Array(totalLength);
-            let offset = 0;
-            for (const part of bodyParts) {
-                multipartBody.set(part, offset);
-                offset += part.byteLength;
-            }
-
-            const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${accessToken}`,
-                    'Content-Type': `multipart/related; boundary=${boundary}`
-                },
-                body: multipartBody
-            });
-
-            if (!res.ok) {
-                const errText = await res.text();
-                throw new Error(`HTTP ${res.status}: ${errText.slice(0, 120)}`);
-            }
-            return await res.json();
         }
 
         async function uploadAllSplitDocumentsToDrive() {
@@ -1677,52 +1771,81 @@
             const folderId = els.driveFolderId.value.trim();
 
             if (!token) {
-                showToast('Click "Connect Drive" with your OAuth Client ID or paste a Bearer Access Token first.', 'warning');
+                showToast('Please click "Connect Drive" or paste a Google OAuth Bearer Access Token first.', 'warning');
                 return;
             }
-            if (state.splitDocuments.length === 0) {
-                showToast('No split documents ready to upload.', 'warning');
+            if (!folderId) {
+                showToast('Please specify the target Google Drive Folder ID.', 'warning');
                 return;
             }
 
             els.btnUploadAllDrive.disabled = true;
-            els.btnUploadAllDrive.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>Uploading to Drive...</span>`;
+            els.btnUploadAllDrive.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Uploading...</span>`;
 
-            let successCount = 0;
+            let uploadedCount = 0;
             for (const docItem of state.splitDocuments) {
                 try {
                     docItem.status = 'Uploading...';
-                    renderDrivePreviewTable();
-                    const pdfBytes = await createSplitPdfBytes(docItem.pageNumbers);
-                    await uploadSinglePdfToDrive(pdfBytes, docItem.fileName, folderId, token);
+                    renderSplitDocumentsTable();
+
+                    const pdfBytes = await createSingleSplitPdfBytes(docItem.pages);
+                    const fileName = docItem.fileName.endsWith('.pdf') ? docItem.fileName : `${docItem.fileName}.pdf`;
+
+                    const metadata = {
+                        name: fileName,
+                        mimeType: 'application/pdf',
+                        parents: [folderId]
+                    };
+
+                    const boundary = '-------314159265358979323846';
+                    const delimiter = `\r\n--${boundary}\r\n`;
+                    const closeDelim = `\r\n--${boundary}--`;
+
+                    const metadataPart = `${delimiter}Content-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}`;
+                    const mediaHeader = `${delimiter}Content-Type: application/pdf\r\n\r\n`;
+
+                    const enc = new TextEncoder();
+                    const part1 = enc.encode(metadataPart + mediaHeader);
+                    const part2 = new Uint8Array(pdfBytes);
+                    const part3 = enc.encode(closeDelim);
+
+                    const body = new Uint8Array(part1.length + part2.length + part3.length);
+                    body.set(part1, 0);
+                    body.set(part2, part1.length);
+                    body.set(part3, part1.length + part2.length);
+
+                    const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${token}`,
+                            'Content-Type': `multipart/related; boundary="${boundary}"`
+                        },
+                        body
+                    });
+
+                    if (!res.ok) {
+                        const errJson = await res.json().catch(() => ({}));
+                        throw new Error(errJson?.error?.message || `HTTP ${res.status}`);
+                    }
+
                     docItem.status = 'Uploaded';
-                    successCount++;
+                    uploadedCount++;
                 } catch (err) {
-                    console.error('Drive upload failed:', err);
                     docItem.status = `Error: ${err.message}`;
                 }
-                renderDrivePreviewTable();
+                renderSplitDocumentsTable();
             }
 
             els.btnUploadAllDrive.disabled = false;
-            els.btnUploadAllDrive.innerHTML = `<i class="fa-brands fa-google-drive"></i><span>Upload All to Google Drive Folder</span>`;
-
-            if (successCount > 0) {
-                showToast(`Uploaded ${successCount} of ${state.splitDocuments.length} PDF(s) to Google Drive.`, 'success');
-            }
+            els.btnUploadAllDrive.innerHTML = `<i class="fa-brands fa-google-drive"></i> <span>Upload All to Google Drive Folder</span>`;
+            showToast(`Uploaded ${uploadedCount} of ${state.splitDocuments.length} PDF(s) to Google Drive.`, uploadedCount === state.splitDocuments.length ? 'success' : 'warning');
         }
 
         /**
          * Event Listeners Wiring
          */
+        // File Drop & Browse
         els.dropZone.addEventListener('click', () => els.fileInput.click());
-
-        els.fileInput.addEventListener('change', async (e) => {
-            const file = e.target.files && e.target.files[0];
-            if (!file) return;
-            const buf = await file.arrayBuffer();
-            await parsePdfArrayBuffer(buf, file.name);
-        });
 
         els.dropZone.addEventListener('dragover', (e) => {
             e.preventDefault();
@@ -1742,24 +1865,34 @@
                 showToast('Please drop a valid .pdf file.', 'warning');
                 return;
             }
-            const buf = await file.arrayBuffer();
-            await parsePdfArrayBuffer(buf, file.name);
-        });
-
-        // Page Filter Listeners
-        [els.pageParityFilter, els.pageRangeInput, els.requiredKeywordInput].forEach(el => {
-            el.addEventListener('input', updateMatchedPagesPreview);
-            el.addEventListener('change', updateMatchedPagesPreview);
-        });
-
-        // Sort Order & Extraction Mode Listeners
-        els.sortOrderSelect.addEventListener('change', () => {
-            if (state.extractedRows.length > 0) {
-                sortExtractedRows();
-                renderResultsTable();
+            try {
+                const buf = await file.arrayBuffer();
+                await parsePdfArrayBuffer(buf, file.name);
+                showToast(`Loaded "${file.name}" (${state.pages.length} pages).`, 'success');
+            } catch (err) {
+                showToast(`Failed to read PDF: ${err.message}`, 'error');
             }
         });
 
+        els.fileInput.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+                const buf = await file.arrayBuffer();
+                await parsePdfArrayBuffer(buf, file.name);
+                showToast(`Loaded "${file.name}" (${state.pages.length} pages).`, 'success');
+            } catch (err) {
+                showToast(`Failed to read PDF: ${err.message}`, 'error');
+            }
+        });
+
+        // Target Pages Live Badge Updates
+        [els.pageParityFilter, els.pageRangeInput, els.requiredKeywordInput].forEach(el => {
+            el.addEventListener('input', getTargetPages);
+            el.addEventListener('change', getTargetPages);
+        });
+
+        // Extraction Mode Toggle
         els.extractionModeSelect.addEventListener('change', () => {
             if (els.extractionModeSelect.value === 'ai') {
                 els.aiKeyPanel.classList.remove('hidden');
@@ -1768,31 +1901,29 @@
             }
         });
 
-        // Auto-suggest "Line Below Label" when typing Insured, Agency, or Sum Insured
+        // Sort Order Live Re-sort
+        // Auto-suggest "Line Below Label" or formula presets when typing field names
         els.newFieldLabel.addEventListener('input', () => {
             const val = els.newFieldLabel.value.trim().toLowerCase();
-            if (/^(insured|agency|sum\s*insured|limit\s*of\s*liability)$/.test(val)) {
+            if (/premium\s*net\s*of\s*levies/.test(val)) {
+                els.newFieldType.value = 'formula';
+                els.newFieldPosition.value = 'formula_net_premium';
+            } else if (/rate\s*applied/.test(val)) {
+                els.newFieldType.value = 'formula';
+                els.newFieldPosition.value = 'formula_rate_applied';
+            } else if (/\b(insured|agency|sum\s*insured|limit\s*of\s*liability)\b/.test(val)) {
                 els.newFieldPosition.value = 'below';
-                if (val.includes('sum') || val.includes('limit')) {
-                    els.newFieldType.value = 'currency';
-                }
             }
         });
 
-        // Add New Column Field
+        // Add New Configured Column
         els.addFieldForm.addEventListener('submit', (e) => {
             e.preventDefault();
             const label = els.newFieldLabel.value.trim();
             if (!label) {
-                showToast('Enter an exact PDF field label first.', 'warning');
+                showToast('Please enter an exact PDF label to add as a column.', 'warning');
                 return;
             }
-            const duplicate = state.fields.some(f => f.label.toLowerCase() === label.toLowerCase());
-            if (duplicate) {
-                showToast(`Column "${label}" is already configured.`, 'warning');
-                return;
-            }
-
             state.fields.push({
                 id: 'f_' + Date.now(),
                 label,
@@ -1801,18 +1932,24 @@
                 position: els.newFieldPosition.value,
                 customRegex: ''
             });
-            persistConfiguredColumns();
             els.newFieldLabel.value = '';
             renderFieldsList();
             if (state.extractedRows.length > 0) renderResultsTable();
-            showToast(`Added column "${label}".`, 'success');
+            showToast(`Added column "${label}". Click "Set as Default" to save permanently.`, 'success');
         });
 
-        // Restore Factory Default Configured Columns
+        // Save current configured columns as the user's new default
+        if (els.btnSetDefaultColumns) {
+            els.btnSetDefaultColumns.addEventListener('click', saveColumnsAsDefault);
+        }
+
+        // Restore Configured Columns to saved/factory defaults
         if (els.btnRestoreDefaultColumns) {
             els.btnRestoreDefaultColumns.addEventListener('click', () => {
-                state.fields = getDefaultConfiguredColumns();
-                persistConfiguredColumns();
+                try {
+                    localStorage.removeItem(DEFAULT_COLUMNS_STORAGE_KEY);
+                } catch (e) {}
+                state.fields = getFactoryConfiguredColumns();
                 renderFieldsList();
                 if (state.extractedRows.length > 0) {
                     runExtraction();
@@ -1823,7 +1960,7 @@
             });
         }
 
-        // Field List Actions (Reorder, Remove, Position Select, Regex Edit, Heading Edit)
+        // Field List Actions (Reorder, Remove)
         els.fieldsList.addEventListener('click', (e) => {
             const btn = e.target.closest('button[data-action]');
             if (!btn) return;
@@ -1832,7 +1969,6 @@
             if (action === 'remove') {
                 const id = btn.dataset.id;
                 state.fields = state.fields.filter(f => f.id !== id);
-                persistConfiguredColumns();
                 renderFieldsList();
                 if (state.extractedRows.length > 0) renderResultsTable();
             } else if (action === 'move-up') {
@@ -1841,7 +1977,6 @@
                     const temp = state.fields[idx - 1];
                     state.fields[idx - 1] = state.fields[idx];
                     state.fields[idx] = temp;
-                    persistConfiguredColumns();
                     renderFieldsList();
                     if (state.extractedRows.length > 0) renderResultsTable();
                 }
@@ -1851,7 +1986,6 @@
                     const temp = state.fields[idx + 1];
                     state.fields[idx + 1] = state.fields[idx];
                     state.fields[idx] = temp;
-                    persistConfiguredColumns();
                     renderFieldsList();
                     if (state.extractedRows.length > 0) renderResultsTable();
                 }
@@ -1864,7 +1998,6 @@
                 const field = state.fields.find(f => f.id === select.dataset.id);
                 if (field) {
                     field.position = select.value;
-                    persistConfiguredColumns();
                     renderFieldsList();
                     if (state.pages.length > 0) runExtraction();
                 }
@@ -1884,7 +2017,6 @@
             const field = state.fields.find(f => f.id === input.dataset.id);
             if (field) {
                 field.customRegex = input.value;
-                persistConfiguredColumns();
             }
         });
 
@@ -1918,6 +2050,12 @@
             const fieldId = cell.dataset.fieldId;
             if (!isNaN(rowIdx) && state.extractedRows[rowIdx]) {
                 state.extractedRows[rowIdx].data[fieldId] = cell.textContent.trim();
+                const editedField = state.fields.find(f => f.id === fieldId);
+                if (editedField && editedField.position !== 'formula_net_premium' && editedField.position !== 'formula_rate_applied') {
+                    const pageObj = state.pages.find(p => p.pageNumber === state.extractedRows[rowIdx].pageNumber);
+                    computeDerivedFormulaColumns(state.extractedRows[rowIdx].data, pageObj ? pageObj.text : '');
+                    renderResultsTable();
+                }
             }
         }, true);
 
